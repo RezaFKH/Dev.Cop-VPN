@@ -4,6 +4,23 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val engineAar = layout.buildDirectory.file("generated/engine/devcop-engine.aar")
+val buildEngineAar by tasks.registering(Exec::class) {
+    inputs.dir(rootProject.file("engine"))
+    outputs.file(engineAar)
+    onlyIf { !engineAar.get().asFile.isFile }
+    workingDir(rootProject.projectDir)
+    commandLine(
+        rootProject.file("engine/scripts/build-android.sh").absolutePath,
+        engineAar.get().asFile.parentFile.absolutePath,
+    )
+}
+tasks.configureEach {
+    if (name.startsWith("compile") && (name.contains("Kotlin") || name.contains("Java"))) {
+        dependsOn(buildEngineAar)
+    }
+}
+
 android {
     namespace = "app.devcop.app"
     compileSdk = 35
@@ -82,6 +99,8 @@ kotlin {
 }
 
 dependencies {
+    implementation(files(engineAar))
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)

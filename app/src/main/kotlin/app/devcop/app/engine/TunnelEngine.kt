@@ -1,22 +1,16 @@
 package app.devcop.app.engine
 
 import app.devcop.app.model.WarpDeviceConfig
+import app.devcop.engine.android.Android
+import app.devcop.engine.android.Engine as GoEngine
+import app.devcop.engine.android.Listener as GoListener
+import app.devcop.engine.android.ScanListener as GoScanListener
+import app.devcop.engine.android.SocketProtector as GoSocketProtector
 
-/**
- * Abstraction over the native MASQUE engine. The production implementation will
- * be provided by the `engine/` Go module as an Android AAR (gomobile bind),
- * exposing registration-safe JNI handles and CONNECT-IP pumping. Until it is
- * embedded, [EngineFactory] returns [UnavailableEngine] and the UI reports that
- * this build cannot tunnel.
- *
- * The tunnelfd/protect flow mirrors wireguard-android: the Go side creates the
- * outbound UDP socket, calls back into [Protector] (Kotlin → VpnService.protect)
- * and only then starts the QUIC handshake, so tunnel traffic never loops into
- * the TUN it is supposed to evade.
- */
+/** Facade over the embedded Go MASQUE engine. */
 interface TunnelEngine {
 
-    /** Blocks starting the pump; returns false when the engine is unusable. */
+    /** Returns false if setup fails before the tunnel supervisor starts. */
     fun start(
         config: WarpDeviceConfig,
         tunFd: Int,
@@ -30,12 +24,13 @@ interface TunnelEngine {
 
     /** Probes candidates with a real MASQUE handshake; results trickle via [listener]. */
     fun scanEndpoints(
+        config: WarpDeviceConfig,
         candidates: List<String>,
         perProbeTimeoutMs: Long,
+        protector: Protector,
         listener: ScanListener,
     )
 
-    /** Engine version string for About screen, e.g. "usque v0.1.0 + go1.26". */
     fun version(): String
 }
 
@@ -45,6 +40,7 @@ fun interface Protector {
 
 interface EngineListener {
     fun onConnected(endpoint: String)
+    fun onReconnecting(reason: String?)
     fun onDisconnected(error: String?)
     fun onStats(bytesUp: Long, bytesDown: Long)
 }
@@ -63,37 +59,72 @@ data class ScanResult(
 
 class EngineUnavailableException(message: String) : Exception(message)
 
-/** Placeholder engine: reports honest errors instead of pretending to tunnel. */
-private class UnavailableEngine : TunnelEngine {
+private class GoTunnelEngine(
+    private val delegate: GoEngine = Android.newEngine(),
+) : TunnelEngine {
     override fun start(
         config: WarpDeviceConfig,
         tunFd: Int,
         endpointOverride: String?,
         protector: Protector,
         listener: EngineListener,
-    ): Boolean = false
-
-    override fun stop() = Unit
-
-    override fun scanEndpoints(
-        candidates: List<String>,
-        perProbeTimeoutMs: Long,
-        listener: ScanListener,
-    ) {
-        candidates.forEach {
-            listener.onResult(
-                ScanResult(it, reachable = false, rttMs = null, error = "engine_not_embedded"),
-            )
-        }
-        listener.onDone()
+    ): Boolean = try {
+        delegate.start(
+            config.toJson().toString(),
+            tunFd,
+            endpointOverride.orEmpty(),
+            GoSocketProtector { fd -> protector.protect(fd) },
+            object : GoListener {
+                override fun onConnected(endpoint: String) = listener.onConnected(endpoint)
+                override fun onReconnecting(reason: String) = listener.onReconnecting(reason)
+                override fun onDisconnected(reason: String) = listener.onDisconnected(reason)
+                override fun onStats(bytesUp: Long, bytesDown: Long) = listener.onStats(bytesUp, bytesDown)
+            },
+        )
+        true
+    } catch (failure: Exception) {
+        listener.onDisconnected(failure.message ?: "engine_start_failed")
+        false
     }
 
-    override fun version(): String = "not-embedded (build 0.x)"
+    override fun stop() = delegate.stop()
+
+    override fun scanEndpoints(
+        config: WarpDeviceConfig,
+        candidates: List<String>,
+        perProbeTimeoutMs: Long,
+        protector: Protector,
+        listener: ScanListener,
+    ) {
+        try {
+            delegate.scanEndpoints(
+                config.toJson().toString(),
+                candidates.joinToString(prefix = "[\"", postfix = "\"]", separator = "\",\""),
+                perProbeTimeoutMs,
+                GoSocketProtector { fd -> protector.protect(fd) },
+                object : GoScanListener {
+                    override fun onResult(endpoint: String, reachable: Boolean, rttMillis: Double, errorCode: String) {
+                        listener.onResult(
+                            ScanResult(endpoint, reachable, rttMillis.takeIf { reachable }, errorCode.takeIf { it.isNotBlank() }),
+                        )
+                    }
+
+                    override fun onDone() = listener.onDone()
+                },
+            )
+        } catch (failure: Exception) {
+            candidates.forEach { endpoint ->
+                listener.onResult(ScanResult(endpoint, false, null, failure.message ?: "scan_start_failed"))
+            }
+            listener.onDone()
+        }
+    }
+
+    override fun version(): String = "Dev.Cop MASQUE + Go"
 }
 
 object EngineFactory {
-    /** True once the AAR engine is linked; see docs/engine.md. */
-    val isAvailable: Boolean get() = false
+    val isAvailable: Boolean get() = true
 
-    fun create(): TunnelEngine = UnavailableEngine()
+    fun create(): TunnelEngine = GoTunnelEngine()
 }

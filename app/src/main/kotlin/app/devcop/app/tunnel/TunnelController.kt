@@ -134,10 +134,14 @@ object TunnelController {
         if (!EngineFactory.isAvailable) return
         val validated = runCatching { EndpointInput.parse(candidates.joinToString(",")) }.getOrNull()
             ?: return
+        val appContext = context.applicationContext
+        val config = SecureStore.get(appContext).load() ?: return
         val engine = EngineFactory.create()
         engine.scanEndpoints(
+            config,
             validated,
             perProbeTimeoutMs,
+            app.devcop.app.engine.Protector { fd -> DevCopVpnService.protectSocket(fd) },
             object : app.devcop.app.engine.ScanListener {
                 override fun onResult(result: ScanResult) {
                     _scanResults.value = (_scanResults.value ?: emptyList()) + result

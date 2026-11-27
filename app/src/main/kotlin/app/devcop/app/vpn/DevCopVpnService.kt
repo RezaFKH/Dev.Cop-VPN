@@ -33,6 +33,11 @@ class DevCopVpnService : VpnService() {
     private var tunInterface: ParcelFileDescriptor? = null
     @Volatile private var stopping = false
 
+    override fun onCreate() {
+        super.onCreate()
+        activeService = this
+    }
+
     override fun onBind(intent: Intent?): IBinder? = super.onBind(intent)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -93,6 +98,12 @@ class DevCopVpnService : VpnService() {
             override fun onConnected(endpoint: String) {
                 TunnelController.onEngineConnected(endpoint)
                 updateNotification(R.string.notification_connected)
+            }
+
+            override fun onReconnecting(reason: String?) {
+                if (stopping) return
+                TunnelController.onEngineReconnecting(reason)
+                updateNotification(R.string.notification_connecting)
             }
 
             override fun onDisconnected(error: String?) {
@@ -163,6 +174,7 @@ class DevCopVpnService : VpnService() {
         engine?.stop()
         engine = null
         closeTun()
+        if (activeService === this) activeService = null
         super.onDestroy()
     }
 
@@ -224,6 +236,11 @@ class DevCopVpnService : VpnService() {
     }
 
     companion object {
+        @Volatile private var activeService: DevCopVpnService? = null
+
+        /** Scan sockets are outside any VPN when no service is active; otherwise exempt via VpnService. */
+        fun protectSocket(fd: Int): Boolean = activeService?.protect(fd) ?: true
+
         const val ACTION_CONNECT = "app.devcop.app.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "app.devcop.app.ACTION_DISCONNECT"
         private const val CHANNEL_ID = "devcop_vpn"
