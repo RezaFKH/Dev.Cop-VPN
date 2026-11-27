@@ -264,8 +264,6 @@ func (e *Engine) ScanEndpoints(configJSON string, candidatesJSON string, timeout
 	if err != nil {
 		return err
 	}
-	_ = cfg
-
 	e.mu.Lock()
 	if e.done != nil || e.scanDone != nil {
 		e.mu.Unlock()
