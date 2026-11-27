@@ -24,7 +24,6 @@ signing.properties
 *.p12
 
 # ---- Go (engine) ----
-/devcop-masque-engine-seed.zip
 *.aar
 engine/.gomobile-cache/
 vendor/

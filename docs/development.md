@@ -2,7 +2,8 @@
 
 ## Layout
 
-- `app/` — the Android application (Kotlin + Jetpack Compose, `app.devcopvpn.app`; Kotlin namespace `app.devcop.app`)
+- `app/` — Android application (Kotlin + Jetpack Compose; application ID `app.devcopvpn.app`)
+- `engine/` — Go MASQUE core, its own `go.mod` and MIT license; Android port is still pending
 - `docs/` — feasibility study (EN/FA), engine integration contract, privacy policy
 - `fastlane/` — store metadata used by F-Droid later
 - `.github/workflows/` — `ci.yml` (debug build, unit tests and lint on every push) and `release.yml` (tag → signed release)
@@ -10,7 +11,7 @@
 ## Prerequisites
 
 - Android Studio (latest stable) **or** command line: JDK 17, Android SDK (platform 35, build-tools 35), Gradle via the committed wrapper (`./gradlew`).
-- No local Go toolchain is needed for the app alone. The engine (M1) builds separately — see `docs/engine.md`.
+- The app alone needs JDK 17 and Android SDK. To work on `engine/`, install the Go version pinned by `engine/go.mod` (currently Go 1.26.3); the Android gomobile/NDK build steps will be documented once the binding exists. See `docs/engine.md`.
 
 ## Build
 

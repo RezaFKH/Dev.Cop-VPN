@@ -1,4 +1,4 @@
-module github.com/RezaFKH/devcop-masque-engine
+module github.com/RezaFKH/devcop-app/engine
 
 go 1.26.3
 

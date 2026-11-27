@@ -11,7 +11,7 @@ import (
 	"time"
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
-	"github.com/RezaFKH/devcop-masque-engine/internal"
+	"github.com/RezaFKH/devcop-app/engine/internal"
 	"golang.zx2c4.com/wireguard/tun"
 )
 

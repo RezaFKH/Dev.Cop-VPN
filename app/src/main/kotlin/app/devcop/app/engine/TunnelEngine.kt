@@ -4,7 +4,7 @@ import app.devcop.app.model.WarpDeviceConfig
 
 /**
  * Abstraction over the native MASQUE engine. The production implementation will
- * be provided by `RezaFKH/devcop-masque-engine` as an Android AAR (gomobile bind),
+ * be provided by the `engine/` Go module as an Android AAR (gomobile bind),
  * exposing registration-safe JNI handles and CONNECT-IP pumping. Until it is
  * embedded, [EngineFactory] returns [UnavailableEngine] and the UI reports that
  * this build cannot tunnel.

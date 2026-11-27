@@ -104,11 +104,11 @@ Xray-core: no WARP-MASQUE support. AmneziaWG: different protocol. `boringtun` (R
 
 | Strategy | Pros | Cons | Decision |
 |---|---|---|---|
-| Depend on upstream as Go module | zero maintenance | can't patch `log.Fatalf`, can't add fd-based device without upstream PR | ❌ |
-| **Private fork under our org, rebased on upstream tags** | full control, small delta, MIT allows it | needs a sync cadence (quarterly + security) | ✅ |
-| Vendor subtree into app repo | atomic | same without upstream visibility | ❌ |
+| Depend on upstream as Go module | zero maintenance | cannot patch `log.Fatalf`, cannot add fd-based device without upstream PR | ❌ |
+| Separate private engine repository | independent history/releases | cross-repo CI credentials; private source blocks F-Droid source builds | ❌ |
+| **Separate Go module under `engine/` in this monorepo** | atomic app+engine CI; one source checkout for F-Droid; no cross-repo credentials; keeps module boundary | app and engine releases are coordinated; maintain separate MIT notice/license | ✅ |
 
-**Recommendation:** fork to `RezaFKH/devcop-masque-engine` (start private, flip public with the app), track upstream `main`, tag engine releases (`engine/v1.0.0`) consumed by the app.
+**Recommendation:** keep the engine source in `engine/` as its own Go module, track the upstream `usque` commit in `engine/UPSTREAM.md`, and release the app+engine together. The engine stays private while this repository is private; publish the complete source at the v1.0.0 launch for GitHub Releases and F-Droid.
 
 ---
 
@@ -358,7 +358,7 @@ L = likelihood, I = impact.
 | # | Decision | Owner's answer |
 |---|---|---|
 | 1 | App license | **Apache-2.0** (engine fork stays MIT) |
-| 2 | Engine fork location | **Separate repository** `RezaFKH/devcop-masque-engine` (private until launch) |
+| 2 | Engine source layout | **`engine/` Go module in this repository**; app and engine become public together at v1.0.0 |
 | 3 | Registration model | one anonymous registration per install (default; import deferred to v2) |
 | 4 | v1 languages | **Persian + English** from day one |
 | 5 | Distribution v1 | **GitHub Releases + F-Droid** (no Play Store yet) |
@@ -366,7 +366,7 @@ L = likelihood, I = impact.
 | 7 | Zero telemetry | confirmed (no analytics/crash SDKs until at least v1.1) |
 | 8 | Display name / application ID | **Dev.Cop VPN** / `app.devcopvpn.app` (owner-confirmed) |
 
-Derived actions: `LICENSE` = Apache-2.0; in-app language switcher (System/EN/FA); signing via GitHub Secrets; release workflow marks `v*-*` tags as pre-release and plain `v*` as latest; repository stays private until the v1.0.0 tag is cut.
+Derived actions: app root license = Apache-2.0; `engine/LICENSE` = MIT; in-app language switcher (System/EN/FA); signing via GitHub Secrets; release workflow marks `v*-*` tags as pre-release and plain `v*` as latest; repository (including engine source) stays private until the v1.0.0 tag is cut. This monorepo layout supersedes the earlier separate-engine-repository choice.
 
 ---
 

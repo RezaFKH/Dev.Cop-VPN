@@ -8,7 +8,7 @@ It builds on the following projects:
 | Kotlin & kotlinx.coroutines | Apache-2.0 | language & coroutines |
 | AndroidX (core, lifecycle, security-crypto) | Apache-2.0 | framework |
 | Jetpack Compose | Apache-2.0 | UI toolkit |
-| usque (planned engine base) | MIT | MASQUE/CONNECT-IP tunnel, WARP registration (fork: `RezaFKH/devcop-masque-engine`) |
+| usque (planned engine base) | MIT | MASQUE/CONNECT-IP tunnel; trimmed source in `engine/` |
 | connect-ip-go | MIT | RFC 9484 client (patched for Cloudflare) |
 | quic-go | MIT | QUIC & HTTP/3 |
 | wireguard-go | MIT | IP TUN handling (`tun.CreateTUNFromFile`) |
