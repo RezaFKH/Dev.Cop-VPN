@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Dev.Cop App</string>
+    <string name="subtitle">کلاینت غیررسمی Cloudflare WARP MASQUE</string>
+
+    <string name="action_connect">اتصال</string>
+    <string name="action_disconnect">قطع اتصال</string>
+    <string name="action_register">ساخت هویت WARP</string>
+    <string name="action_scan">اسکن اندپوینت‌ها</string>
+    <string name="action_save">ذخیره</string>
+
+    <string name="state_idle">قطع است</string>
+    <string name="state_registering">در حال ثبت در Cloudflare…</string>
+    <string name="state_connecting">در حال اتصال…</string>
+    <string name="state_connected">متصل</string>
+    <string name="state_reconnecting">در حال اتصال مجدد…</string>
+    <string name="state_disconnecting">در حال قطع…</string>
+    <string name="connected_to">اندپوینت: %1$s</string>
+
+    <string name="register_card_title">ساخت هویت WARP</string>
+    <string name="register_card_body">ثبت‌نام فقط یک بار با API کلودفلر ارتباط می‌گیرد و کلید ناشناس دستگاه را روی همین گوشی ذخیره می‌کند. به حساب کاربری یا ایمیل نیاز نیست.</string>
+    <string name="tos_accept">شرایط سرویس Application کلودفلر را خوانده و می‌پذیرم</string>
+    <string name="tos_view">مشاهده شرایط سرویس</string>
+    <string name="tos_required">برای ثبت دستگاه باید شرایط سرویس کلودفلر را بپذیرید.</string>
+
+    <string name="stats_up_down">↑ %1$s  ↓ %2$s</string>
+
+    <string name="err_engine_not_embedded">این نسخه هنوز موتور VPN را ندارد؛ می‌تواند هویت WARP بسازد ولی تونل باز نمی‌شود. موتور کامل در نسخهٔ بعدی می‌آید.</string>
+    <string name="err_not_registered">اول هویت WARP بسازید.</string>
+    <string name="err_tun_establish_failed">سیستم اجازه ساخت رابط VPN را نداد؛ احتمالاً VPN دیگری فعال است.</string>
+    <string name="err_vpn_revoked">دسترسی VPN توسط سیستم لغو شد.</string>
+    <string name="err_generic">خطا: %1$s</string>
+
+    <string name="menu_settings">تنظیمات</string>
+    <string name="menu_about">درباره</string>
+    <string name="menu_home">خانه</string>
+
+    <string name="settings_title">تنظیمات</string>
+    <string name="language_label">زبان</string>
+    <string name="language_system">پیش‌فرض سیستم</string>
+    <string name="language_en">English</string>
+    <string name="language_fa">فارسی</string>
+    <string name="device_name_label">نام دستگاه</string>
+    <string name="device_name_hint">مثلاً Pixel 9 من</string>
+    <string name="endpoint_override_label">اندپوینت دستی</string>
+    <string name="endpoint_override_hint">IP که می‌خواهید استفاده شود</string>
+    <string name="endpoint_override_helper">فقط آدرس IP. برای استفاده از اندپوینتِ ثبت‌شده خالی بگذارید.</string>
+    <string name="reset_identity">بازنشانی هویت</string>
+    <string name="reset_identity_body">این کار ابتدا تلاش می‌کند دستگاه را روی سرورهای کلودفلر حذف کند (بهترین‌تلاش) و سپس کلیدهای محلی را پاک می‌کند. اتصال بعدی هویتی کاملاً جدید می‌سازد.</string>
+    <string name="reset_identity_confirm">بازنشانی</string>
+    <string name="reset_identity_cancel">انصراف</string>
+    <string name="engine_unavailable_line">موتور تونل: در این نسخه تعبیه نشده است</string>
+
+    <string name="about_title">درباره Dev.Cop App</string>
+    <string name="about_version">نسخه %1$s (بیلد %2$d)</string>
+    <string name="about_engine">موتور تونل: %1$s</string>
+    <string name="oss_title">مجوزهای متن‌باز</string>
+    <string name="oss_list">\u2022 usque (MIT, © 2025 Diniboy1123)\n\u2022 connect-ip-go (MIT, © 2025 Diniboy1123)\n\u2022 quic-go (MIT)\n\u2022 wireguard-go (MIT)\n\u2022 Kotlin و kotlinx.coroutines (Apache-2.0)\n\u2022 Jetpack Compose و AndroidX (Apache-2.0)\n\u2022 Apache-2.0 (همین اپ)</string>
+    <string name="disclaimer">Dev.Cop App یک کلاینت غیررسمی است؛ هیچ ارتباط، تأیید یا وابستگی‌ای با شرکت Cloudflare Inc. ندارد. «Cloudflare» و «WARP» علائم تجاری Cloudflare Inc. هستند. این اپ بدون هیچ‌گونه ضمانت ارائه می‌شود؛ در دسترس بودن و رفتار سرویس WARP خارج از کنترل ماست.</string>
+    <string name="privacy_summary">Dev.Cop App هیچ داده‌ای جمع نمی‌کند و هیچ SDK آنالیز یا گزارش کرش ندارد. ثبت‌نام ناشناس است. تمام ترافیکی که از تونل می‌فرستید از شبکهٔ کلودفلر عبور می‌کند؛ جزئیات در سیاست حریم خصوصی آمده است.</string>
+    <string name="privacy_policy">خواندن سیاست حریم خصوصی</string>
+    <string name="copyright">© ۲۰۲۶ RezaFKH</string>
+
+    <string name="notification_channel_name">تونل VPN</string>
+    <string name="notification_title">Dev.Cop App</string>
+    <string name="notification_connecting">در حال اتصال…</string>
+    <string name="notification_connected">متصل — برای مدیریت بزنید</string>
+    <string name="notification_reconnecting">در حال اتصال مجدد…</string>
+    <string name="notification_action_disconnect">قطع اتصال</string>
+
+    <string name="scan_title">اسکنر اندپوینت</string>
+    <string name="scan_body">اندپوینت‌های کاندید WARP را از همین گوشی با handshake واقعی MASQUE تست کنید و سریع‌ترین را انتخاب کنید. فقط با زدن دکمه اجرا می‌شود.</string>
+    <string name="scan_candidates">کاندیدها (با کاما جدا کنید)</string>
+    <string name="scan_start">شروع اسکن</string>
+    <string name="scan_best">پیشنهاد: %1$s</string>
+    <string name="scan_result_ok">%1$s — %2$.0f ms</string>
+    <string name="scan_result_fail">%1$s — %2$s</string>
+
+    <string name="back">بازگشت</string>
+</resources>
