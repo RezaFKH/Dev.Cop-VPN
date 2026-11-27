@@ -89,7 +89,10 @@ class DevCopVpnService : VpnService() {
         }
         tunInterface = pfd
 
-        val endpointOverride = Prefs.get(this).endpointOverride.ifBlank { null }
+        val prefs = Prefs.get(this)
+        val endpointOverride = prefs.endpointOverride
+            .ifBlank { prefs.lastScannedBest.orEmpty() }
+            .ifBlank { null }
         val protector = Protector { fd -> protect(fd) }
         val newEngine = EngineFactory.create()
         engine = newEngine

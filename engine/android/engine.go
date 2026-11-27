@@ -26,9 +26,8 @@ const (
 	defaultMTU          = 1280
 	defaultKeepalive    = 20 * time.Second
 	defaultReconnect    = time.Second
-	maxScanCandidates   = 24
-	maxScanConcurrency  = 8
-	defaultProbeTimeout = 2 * time.Second
+	maxScanCandidates  = 24
+	maxScanConcurrency = 8
 )
 
 // SocketProtector bridges to VpnService.protect(). It must return true only
@@ -143,10 +142,13 @@ func (e *Engine) Start(configJSON string, tunFD int32, endpointOverride string, 
 			endpointHost = cfg.EndpointV6
 		}
 	}
-	endpoint, err := resolveEndpoint(endpointHost)
+	udpEndpoint, err := resolveEndpoint(endpointHost)
 	if err != nil {
 		return err
 	}
+	// Cloudflare HTTP/2 CONNECT-IP has proved more reliable across mobile
+	// networks; MaintainTunnel can fall back to HTTP/3 if this transport fails.
+	endpoint := &net.TCPAddr{IP: udpEndpoint.IP, Port: udpEndpoint.Port}
 	tlsConfig, err := createTLSConfig(privateKey, peerKey)
 	if err != nil {
 		return err
@@ -184,6 +186,7 @@ func (e *Engine) Start(configJSON string, tunFD int32, endpointOverride string, 
 			MTU:               defaultMTU,
 			ReconnectDelay:    defaultReconnect,
 			AlwaysReconnect:   true,
+			UseHTTP2:          true,
 			ProtectSocket:     protector.Protect,
 			OnConnected:       listener.OnConnected,
 			OnReconnecting:    listener.OnReconnecting,
@@ -330,7 +333,7 @@ func runScan(ctx context.Context, candidates []string, tlsConfig *tls.Config, ti
 				}
 				started := time.Now()
 				probeCtx, cancel := context.WithTimeout(ctx, timeout)
-				reachable, errorCode := probeEndpoint(probeCtx, endpoint, tlsConfig, protector)
+				reachable, errorCode := probeEndpoint(probeCtx, endpoint, tlsConfig, timeout, protector)
 				cancel()
 				var rttMillis float64
 				if reachable {
@@ -352,23 +355,50 @@ feed:
 	workers.Wait()
 }
 
-func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, protector SocketProtector) (bool, string) {
+func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, timeout time.Duration, protector SocketProtector) (bool, string) {
 	ip := net.ParseIP(endpoint)
 	if ip == nil {
 		return false, "invalid_endpoint"
 	}
-	udpEndpoint := &net.UDPAddr{IP: ip, Port: 443}
+	started := time.Now()
+
+	// Probe HTTP/2 first: it is the preferred mobile transport and works on
+	// networks where QUIC/UDP is restricted. Reserve the remainder for H3.
+	h2Budget := timeout * 2 / 3
+	h2Ctx, cancel := context.WithTimeout(ctx, h2Budget)
+	reachable := probeTransport(h2Ctx, &net.TCPAddr{IP: ip, Port: 443}, true, tlsConfig, protector)
+	cancel()
+	if reachable {
+		return true, ""
+	}
+	if ctx.Err() != nil {
+		return false, "masque_handshake_failed"
+	}
+
+	remaining := timeout - time.Since(started)
+	if remaining <= 0 {
+		return false, "masque_handshake_failed"
+	}
+	h3Ctx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	if probeTransport(h3Ctx, &net.UDPAddr{IP: ip, Port: 443}, false, tlsConfig, protector) {
+		return true, ""
+	}
+	return false, "masque_handshake_failed"
+}
+
+func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, tlsConfig *tls.Config, protector SocketProtector) bool {
 	udpConn, transport, ipConn, response, err := api.ConnectTunnel(
 		ctx,
 		tlsConfig,
 		internal.DefaultQuicConfig(defaultKeepalive, 0),
 		internal.ConnectURI,
-		udpEndpoint,
-		false,
+		endpoint,
+		useHTTP2,
 		protector.Protect,
 	)
 	if err != nil {
-		return false, "masque_handshake_failed"
+		return false
 	}
 	defer func() {
 		if ipConn != nil {
@@ -381,10 +411,7 @@ func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, 
 			_ = udpConn.Close()
 		}
 	}()
-	if response == nil || response.StatusCode != 200 {
-		return false, "masque_rejected"
-	}
-	return true, ""
+	return response != nil && response.StatusCode == 200
 }
 
 // Version identifies the source seed and runtime Go version for diagnostics.

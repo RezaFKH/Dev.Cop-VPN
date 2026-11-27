@@ -170,6 +170,32 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+func endpointForTransport(endpoint net.Addr, useHTTP2 bool) (net.Addr, error) {
+	var ip net.IP
+	var port int
+	switch address := endpoint.(type) {
+	case *net.TCPAddr:
+		if address == nil {
+			return nil, errors.New("nil TCP endpoint")
+		}
+		ip, port = address.IP, address.Port
+	case *net.UDPAddr:
+		if address == nil {
+			return nil, errors.New("nil UDP endpoint")
+		}
+		ip, port = address.IP, address.Port
+	default:
+		return nil, fmt.Errorf("unsupported endpoint type %T", endpoint)
+	}
+	if ip == nil || port < 1 || port > 65535 {
+		return nil, errors.New("endpoint must have an IP address and valid port")
+	}
+	if useHTTP2 {
+		return &net.TCPAddr{IP: ip, Port: port}, nil
+	}
+	return &net.UDPAddr{IP: ip, Port: port}, nil
+}
+
 // MaintainTunnel continuously connects to the MASQUE server, then starts two
 // forwarding goroutines: one forwarding from the device to the IP connection (and handling
 // any ICMP reply), and the other forwarding from the IP connection to the device.
@@ -210,16 +236,11 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 		<-statsDone
 	}()
 
-	if cfg.UseHTTP2 {
-		if _, ok := cfg.Endpoint.(*net.TCPAddr); !ok {
-			log.Printf("MaintainTunnel: HTTP/2 mode requires a *net.TCPAddr endpoint, got %T", cfg.Endpoint)
-			return
-		}
-	} else {
-		if _, ok := cfg.Endpoint.(*net.UDPAddr); !ok {
-			log.Printf("MaintainTunnel: HTTP/3 mode requires a *net.UDPAddr endpoint, got %T", cfg.Endpoint)
-			return
-		}
+	useHTTP2 := cfg.UseHTTP2
+	endpoint, err := endpointForTransport(cfg.Endpoint, useHTTP2)
+	if err != nil {
+		log.Printf("MaintainTunnel: invalid endpoint: %v", err)
+		return
 	}
 
 	packetBufferPool := NewNetBuffer(cfg.MTU + datagramContextIDHeadroom)
@@ -251,8 +272,8 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			cfg.TLSConfig,
 			internal.DefaultQuicConfig(cfg.KeepalivePeriod, cfg.InitialPacketSize),
 			internal.ConnectURI,
-			cfg.Endpoint,
-			cfg.UseHTTP2,
+			endpoint,
+			useHTTP2,
 			cfg.ProtectSocket,
 		)
 		if err != nil {
@@ -269,6 +290,8 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			if udpConn != nil {
 				_ = udpConn.Close()
 			}
+			useHTTP2 = !useHTTP2
+			endpoint, _ = endpointForTransport(cfg.Endpoint, useHTTP2)
 			if sleepErr := sleepCtx(ctx, cfg.ReconnectDelay); sleepErr != nil {
 				return
 			}
@@ -286,6 +309,8 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			if udpConn != nil {
 				_ = udpConn.Close()
 			}
+			useHTTP2 = !useHTTP2
+			endpoint, _ = endpointForTransport(cfg.Endpoint, useHTTP2)
 			if sleepErr := sleepCtx(ctx, cfg.ReconnectDelay); sleepErr != nil {
 				return
 			}
@@ -294,7 +319,7 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 
 		log.Println("Connected to MASQUE server")
 		if cfg.OnConnected != nil {
-			cfg.OnConnected(cfg.Endpoint.String())
+			cfg.OnConnected(endpoint.String())
 		}
 
 		errChan := make(chan error, 2)
@@ -353,7 +378,7 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			for {
 				packet, err := ipConn.ReadPacketZeroCopy(true)
 				if err != nil {
-					if cfg.UseHTTP2 {
+					if useHTTP2 {
 						errChan <- fmt.Errorf("connection closed while reading from IP connection: %w", err)
 						return
 					}
@@ -398,6 +423,8 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 		if udpConn != nil {
 			_ = udpConn.Close()
 		}
+		useHTTP2 = !useHTTP2
+		endpoint, _ = endpointForTransport(cfg.Endpoint, useHTTP2)
 		if sleepErr := sleepCtx(ctx, cfg.ReconnectDelay); sleepErr != nil {
 			return
 		}

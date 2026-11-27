@@ -39,4 +39,3 @@ func TestValidateCandidatesCapsUniqueEndpoints(t *testing.T) {
 		t.Fatal("expected candidate cap to be enforced")
 	}
 }
-

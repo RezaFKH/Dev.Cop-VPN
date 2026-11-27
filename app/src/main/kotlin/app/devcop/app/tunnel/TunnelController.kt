@@ -90,10 +90,12 @@ object TunnelController {
             _state.value = TunnelState.Error("engine_not_embedded")
             return
         }
-        val endpoint = Prefs.get(appContext).endpointOverride.ifBlank { null }
-            ?.let { "$it:443" }
-            ?: SecureStore.get(appContext).load()?.endpointV4?.let { "$it:443" }
-            ?: "unknown:443"
+        val prefs = Prefs.get(appContext)
+        val config = SecureStore.get(appContext).load()
+        val endpointHost = prefs.endpointOverride
+            .ifBlank { prefs.lastScannedBest.orEmpty() }
+            .ifBlank { config?.endpointV4.orEmpty() }
+        val endpoint = endpointHost.takeIf { it.isNotBlank() }?.let { "$it:443" } ?: "unknown:443"
         _state.value = TunnelState.Connecting(endpoint)
         val intent = Intent(appContext, DevCopVpnService::class.java)
             .setAction(DevCopVpnService.ACTION_CONNECT)

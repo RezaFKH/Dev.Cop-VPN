@@ -212,7 +212,7 @@ No onboarding flow, no theming work, no animations in v1 — per owner's instruc
 
 | Dimension | Assessment |
 |---|---|
-| Throughput (arm64, QUIC/H3) | Expect **100–400 Mbps** down / 40–150 up depending on device, ISP, endpoint distance. quic-go benefits from ARMv8 AES extensions; UDP GSO/GRO is **not** reliably usable from Android Go → below Linux desktop numbers. HTTP/2 fallback mode exists but is slower (TCP head-of-line) — keep as automatic fallback only. |
+| Throughput (arm64, QUIC/H3) | Expect **100–400 Mbps** down / 40–150 up depending on device, ISP, endpoint distance. quic-go benefits from ARMv8 AES extensions; UDP GSO/GRO is **not** reliably usable from Android Go → below Linux desktop numbers. HTTP/2 CONNECT-IP is protected and available as an alternate. Current Android builds try HTTP/2 first based on the owner's successful cross-network PattNG test, then alternate to HTTP/3 after a failed connection; retune only after POCO device measurements. |
 | Latency | +1–3 ms vs. raw UDP; vs. WireGuard, MASQUE adds CONNECT-IP encapsulation — negligible for interactive use. |
 | CPU | AES-GCM in userspace: ~0.5–1 core saturated at 250 Mbps on mid-range ARM. Battery measurable: mitigation = keepalive 15–25 s (NAT timeouts are ~30 s+), no wakelock abuse, rely on FGS. |
 | Memory | Engine footprint ~30–60 MB RSS (buffer pools + QUIC state); watch for leaks across reconnects — usque historically had reconnect-pump edge cases; our fork adds a generation counter test. |

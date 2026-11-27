@@ -8,7 +8,7 @@ Unofficial Android client for **Cloudflare WARP** using **MASQUE** (CONNECT-IP, 
 
 - Android app, Kotlin + Jetpack Compose, bilingual UI (فارسی / English)
 - Full-device VPN via `VpnService` (no root required)
-- Cloudflare WARP over MASQUE (HTTP/3 CONNECT-IP, ECDSA P-256, TLS endpoint public-key pinning)
+- Cloudflare WARP over MASQUE CONNECT-IP (HTTP/2 and HTTP/3 transports, ECDSA P-256, TLS endpoint public-key pinning)
 - WARP device registration performed **on-device** against Cloudflare's registration API (user consents to Cloudflare's Terms of Service in-app)
 - **On-device endpoint scanner** (real MASQUE handshake measurements; no PC needed)
 - Minimal connect/status UI (UI polish lands after v1.0.0)

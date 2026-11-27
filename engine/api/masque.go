@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
@@ -48,7 +47,6 @@ func PrepareTlsConfig(privKey *ecdsa.PrivateKey, peerPubKey *ecdsa.PublicKey, ce
 		// Cloudflare adds support for more curves in the future and I don't want to hardcode it here
 		// NOTE: If I add more than one, Go will still use one share it picks and it was never P-256 for me
 		// so kept it doing HRRs for now.
-		// I couldn't get the official client to work with HTTP/2, so couldn't check its behavior.
 		/*CurvePreferences: []tls.CurveID{
 			tls.CurveP256,
 		},*/
@@ -88,8 +86,13 @@ func PrepareTlsConfig(privKey *ecdsa.PrivateKey, peerPubKey *ecdsa.PublicKey, ce
 	return tlsConfig, nil
 }
 
+// TunnelTransport is the closeable transport underlying a CONNECT-IP session.
+type TunnelTransport interface {
+	Close() error
+}
+
 // ConnectTunnel establishes a Connect-IP tunnel with the provided endpoint.
-// When useHTTP2 is false it dials over QUIC/HTTP3; when true it dials over TCP/HTTP2.
+// When useHTTP2 is false it dials over QUIC/HTTP3; when true it dials over protected TCP/HTTP2.
 // Requires modified connect-ip-go for now to support Cloudflare's non RFC compliant implementation.
 //
 // Parameters:
@@ -102,14 +105,11 @@ func PrepareTlsConfig(privKey *ecdsa.PrivateKey, peerPubKey *ecdsa.PublicKey, ce
 //
 // Returns:
 //   - *net.UDPConn: The UDP connection used for the QUIC session (nil in HTTP/2 mode).
-//   - *http3.Transport: The HTTP/3 transport (nil in HTTP/2 mode).
+//   - TunnelTransport: The closeable HTTP/3 or HTTP/2 transport (nil only if setup failed).
 //   - *connectip.Conn: The Connect-IP connection instance.
 //   - *http.Response: The response from the Connect-IP handshake.
 //   - error: An error if the connection setup fails.
-func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, protectSocket func(int32) bool) (*net.UDPConn, *http3.Transport, *connectip.Conn, *http.Response, error) {
-	if useHTTP2 {
-		return nil, nil, nil, nil, errors.New("HTTP/2 is disabled in the Android engine until socket protection is implemented for it")
-	}
+func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, protectSocket func(int32) bool) (*net.UDPConn, TunnelTransport, *connectip.Conn, *http.Response, error) {
 	if protectSocket == nil {
 		return nil, nil, nil, nil, errors.New("socket protector is required")
 	}
@@ -129,19 +129,20 @@ func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.
 		// TODO: support PQC
 		h2Headers.Set("pq-enabled", "false")
 
-		h2Client, err := newHTTP2Client(tlsConfig, h2Endpoint, connectUri)
+		h2Client, h2Transport, err := newHTTP2Client(tlsConfig, h2Endpoint, protectSocket)
 		if err != nil {
 			return nil, nil, nil, nil, fmt.Errorf("failed to create HTTP/2 client: %w", err)
 		}
 
 		ipConn, rsp, err := connectip.DialH2(ctx, h2Client, template, h2Headers)
 		if err != nil {
+			h2Transport.CloseIdleConnections()
 			if strings.Contains(err.Error(), "tls: access denied") {
 				return nil, nil, nil, nil, errors.New("login failed! Please double-check if your tls key and cert is enrolled in the Cloudflare Access service")
 			}
 			return nil, nil, nil, nil, fmt.Errorf("failed to dial connect-ip over HTTP/2: %w", err)
 		}
-		return nil, nil, ipConn, rsp, nil
+		return nil, http2TransportCloser{transport: h2Transport}, ipConn, rsp, nil
 	}
 
 	quicEndpoint, ok := endpoint.(*net.UDPAddr)
@@ -248,73 +249,46 @@ func isRetryableHTTP3ConnectFailure(err error) bool {
 		strings.Contains(msg, "PROTOCOL_VIOLATION")
 }
 
-// newHTTP2Client builds an HTTP client for CONNECT-IP over HTTP/2.
-// It honors proxy environment variables and pins dialing to the selected endpoint.
-func newHTTP2Client(baseTLSConfig *tls.Config, endpoint *net.TCPAddr, connectURI string) (*http.Client, error) {
-	if endpoint == nil {
-		return nil, errors.New("missing HTTP/2 endpoint")
-	}
+type http2TransportCloser struct {
+	transport *http2.Transport
+}
 
-	parsedURI, err := url.Parse(connectURI)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse connect URI: %w", err)
-	}
+func (c http2TransportCloser) Close() error {
+	c.transport.CloseIdleConnections()
+	return nil
+}
 
-	proxyURL, _ := http.ProxyFromEnvironment(&http.Request{URL: parsedURI})
+// newHTTP2Client builds a direct HTTP/2 client pinned to endpoint. The raw TCP
+// socket is exempted from the VPN before TLS can send any bytes.
+func newHTTP2Client(baseTLSConfig *tls.Config, endpoint *net.TCPAddr, protectSocket func(int32) bool) (*http.Client, *http2.Transport, error) {
+	if endpoint == nil || endpoint.IP == nil {
+		return nil, nil, errors.New("missing HTTP/2 endpoint")
+	}
+	if protectSocket == nil {
+		return nil, nil, errors.New("socket protector is required")
+	}
 
 	tlsConfig := baseTLSConfig.Clone()
 	tlsConfig.NextProtos = []string{"h2"}
-
-	if proxyURL == nil {
-		transport := &http2.Transport{
-			DialTLSContext: func(ctx context.Context, network, _ string, _ *tls.Config) (net.Conn, error) {
-				dialer := &net.Dialer{}
-				conn, err := dialer.DialContext(ctx, network, endpoint.String())
-				if err != nil {
-					return nil, err
-				}
-
-				tlsConn := tls.Client(conn, tlsConfig)
-				if err := tlsConn.HandshakeContext(ctx); err != nil {
-					_ = conn.Close()
-					return nil, err
-				}
-				return tlsConn, nil
-			},
-		}
-
-		return &http.Client{Transport: transport}, nil
-	}
-
-	originAuthority := authorityWithDefaultPort(parsedURI, "443")
-	proxyAuthority := authorityWithDefaultPort(proxyURL, proxyDefaultPort(proxyURL))
-	dialer := &net.Dialer{}
-	transport := &http.Transport{
-		Proxy:              http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:  true,
+	transport := &http2.Transport{
 		DisableCompression: true,
-		TLSClientConfig:    tlsConfig,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if addr == originAuthority {
-				addr = endpoint.String()
-			}
-			return dialer.DialContext(ctx, network, addr)
-		},
-		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			dialAddr := addr
-			dialTLSConfig := tlsConfig
-			if addr == proxyAuthority && proxyURL != nil {
-				dialTLSConfig = &tls.Config{ServerName: proxyURL.Hostname()}
-			} else if addr == originAuthority {
-				dialAddr = endpoint.String()
-			}
-
-			conn, err := dialer.DialContext(ctx, network, dialAddr)
+		DialTLSContext: func(ctx context.Context, network, _ string, _ *tls.Config) (net.Conn, error) {
+			dialer := &net.Dialer{}
+			conn, err := dialer.DialContext(ctx, "tcp", endpoint.String())
 			if err != nil {
 				return nil, err
 			}
+			tcpConn, ok := conn.(*net.TCPConn)
+			if !ok {
+				_ = conn.Close()
+				return nil, errors.New("HTTP/2 dial did not return a TCP socket")
+			}
+			if err := protectTCPConn(tcpConn, protectSocket); err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
 
-			tlsConn := tls.Client(conn, dialTLSConfig)
+			tlsConn := tls.Client(conn, tlsConfig)
 			if err := tlsConn.HandshakeContext(ctx); err != nil {
 				_ = conn.Close()
 				return nil, err
@@ -322,33 +296,23 @@ func newHTTP2Client(baseTLSConfig *tls.Config, endpoint *net.TCPAddr, connectURI
 			return tlsConn, nil
 		},
 	}
-
-	return &http.Client{Transport: transport}, nil
+	return &http.Client{Transport: transport}, transport, nil
 }
 
-// authorityWithDefaultPort normalizes URL authority by adding a default port when missing.
-func authorityWithDefaultPort(u *url.URL, defaultPort string) string {
-	if u == nil {
-		return ""
+func protectTCPConn(conn *net.TCPConn, protectSocket func(int32) bool) error {
+	if conn == nil || protectSocket == nil {
+		return errors.New("socket protector is required")
 	}
-
-	host := u.Hostname()
-	if host == "" {
-		return u.Host
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("get HTTP/2 socket descriptor: %w", err)
 	}
-
-	port := u.Port()
-	if port == "" {
-		port = defaultPort
+	var fd int32 = -1
+	if err := raw.Control(func(rawFD uintptr) { fd = int32(rawFD) }); err != nil {
+		return fmt.Errorf("inspect HTTP/2 socket descriptor: %w", err)
 	}
-
-	return net.JoinHostPort(host, port)
-}
-
-// proxyDefaultPort returns the default port for proxy scheme.
-func proxyDefaultPort(u *url.URL) string {
-	if u != nil && u.Scheme == "https" {
-		return "443"
+	if fd < 0 || !protectSocket(fd) {
+		return errors.New("VpnService.protect rejected HTTP/2 socket")
 	}
-	return "80"
+	return nil
 }

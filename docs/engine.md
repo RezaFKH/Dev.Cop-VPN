@@ -24,7 +24,7 @@ The generated `app/build/generated/engine/devcop-engine.aar` is ignored by Git. 
 
 ## App-facing API and socket lifecycle
 
-The binding exposes `Start(configJSON, tunFD, endpointOverride, protector, listener)`, `Stop()`, and `ScanEndpoints(configJSON, candidatesJSON, timeoutMillis, protector, listener)`. Kotlin adapts those gomobile interfaces to app-level interfaces.
+The binding exposes `Start(configJSON, tunFD, endpointOverride, protector, listener)`, `Stop()`, and `ScanEndpoints(configJSON, candidatesJSON, timeoutMillis, protector, listener)`. Kotlin adapts those gomobile interfaces to app-level interfaces. Android currently tries protected HTTP/2 CONNECT-IP first, based on the owner's successful cross-network test, and automatically alternates to protected HTTP/3 after a failed connection attempt. The endpoint scanner tests HTTP/2 first and HTTP/3 with the remaining timeout.
 
 1. Android's `VpnService` owns its `ParcelFileDescriptor` for the whole session.
 2. Go duplicates the fd before wrapping it; it must not close Kotlin's original.

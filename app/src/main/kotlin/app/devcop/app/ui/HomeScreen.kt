@@ -138,11 +138,11 @@ fun HomeScreen(
                 },
             )
         } else {
-            val busy = state is TunnelState.Connecting || state is TunnelState.Disconnecting ||
-                state is TunnelState.Registering || state is TunnelState.Reconnecting
+            val busy = state is TunnelState.Disconnecting || state is TunnelState.Registering
             val connected = state is TunnelState.Connected
             val failClosed = (state as? TunnelState.Error)?.canDisconnect == true
-            val showDisconnect = connected || failClosed
+            val showDisconnect = connected || failClosed ||
+                state is TunnelState.Connecting || state is TunnelState.Reconnecting
             Button(
                 onClick = {
                     when {
