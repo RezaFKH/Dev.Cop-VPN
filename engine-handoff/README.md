@@ -14,7 +14,7 @@ If GitHub's browser uploader is inconvenient, download the bundle from the app w
 
 ## What's included
 
-- `api/masque.go`, `api/tunnel.go`: upstream MASQUE CONNECT-IP transport and packet-pump baseline, with CLI hooks removed and fatal logging changed to return.
+- `api/masque.go`, `api/tunnel.go`: upstream MASQUE CONNECT-IP transport and packet-pump baseline, with CLI hooks removed and fatal logging changed to non-fatal log-and-return behavior.
 - `internal/`: only the shared constants and helpers needed by the included API core.
 - `go.mod`, `go.sum`: upstream dependency versions, with this project's module path.
 - `LICENSE`, `NOTICE.md`, `UPSTREAM.md`: license and provenance.
