@@ -42,10 +42,17 @@ jobs:
           retention-days: 14
 
   engine-core:
-    name: Go core build and tests (Android port pending)
+    name: Go core tests and Android binding build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK and NDK
+        run: sdkmanager "platforms;android-35" "ndk;27.2.12479018"
       - uses: actions/setup-go@v5
         with:
           go-version-file: engine/go.mod
@@ -62,3 +69,18 @@ jobs:
       - name: Build core packages
         working-directory: engine
         run: go build -trimpath ./...
+      - name: Register gomobile tool dependency
+        working-directory: engine
+        run: go get -tool golang.org/x/mobile/cmd/gomobile@v0.0.0-20261117202452-47699113848a
+      - name: Build gomobile AAR
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261117202452-47699113848a
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          gomobile init
+          ./engine/scripts/build-android.sh
+      - name: Upload gomobile AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: devcop-engine-aar
+          path: app/build/generated/engine/devcop-engine.aar
+          retention-days: 14
