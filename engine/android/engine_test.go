@@ -1,8 +1,10 @@
 package android
 
 import (
+	"errors"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -37,5 +39,17 @@ func TestValidateCandidatesCapsUniqueEndpoints(t *testing.T) {
 	}
 	if _, err := validateCandidates(input); err == nil {
 		t.Fatal("expected candidate cap to be enforced")
+	}
+}
+
+func TestCompactProbeErrorTrimsAndCapsOutput(t *testing.T) {
+	got := compactProbeError(errors.New("  tls handshake failed\nwith remote endpoint  "))
+	if got != "tls handshake failed with remote endpoint" {
+		t.Fatalf("unexpected compact error: %q", got)
+	}
+
+	got = compactProbeError(errors.New(strings.Repeat("x", 120)))
+	if len([]rune(got)) != 99 || !strings.HasSuffix(got, "...") {
+		t.Fatalf("error should be capped to 96 runes plus ellipsis, got length %d: %q", len([]rune(got)), got)
 	}
 }

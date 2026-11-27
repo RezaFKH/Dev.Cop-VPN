@@ -366,28 +366,29 @@ func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, 
 	// networks where QUIC/UDP is restricted. Reserve the remainder for H3.
 	h2Budget := timeout * 2 / 3
 	h2Ctx, cancel := context.WithTimeout(ctx, h2Budget)
-	reachable := probeTransport(h2Ctx, &net.TCPAddr{IP: ip, Port: 443}, true, tlsConfig, protector)
+	h2Err := probeTransport(h2Ctx, &net.TCPAddr{IP: ip, Port: 443}, true, tlsConfig, protector)
 	cancel()
-	if reachable {
+	if h2Err == nil {
 		return true, ""
 	}
 	if ctx.Err() != nil {
-		return false, "masque_handshake_failed"
+		return false, "h2:" + compactProbeError(h2Err)
 	}
 
 	remaining := timeout - time.Since(started)
 	if remaining <= 0 {
-		return false, "masque_handshake_failed"
+		return false, "h2:" + compactProbeError(h2Err)
 	}
 	h3Ctx, cancel := context.WithTimeout(ctx, remaining)
-	defer cancel()
-	if probeTransport(h3Ctx, &net.UDPAddr{IP: ip, Port: 443}, false, tlsConfig, protector) {
+	h3Err := probeTransport(h3Ctx, &net.UDPAddr{IP: ip, Port: 443}, false, tlsConfig, protector)
+	cancel()
+	if h3Err == nil {
 		return true, ""
 	}
-	return false, "masque_handshake_failed"
+	return false, "h2:" + compactProbeError(h2Err) + "; h3:" + compactProbeError(h3Err)
 }
 
-func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, tlsConfig *tls.Config, protector SocketProtector) bool {
+func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, tlsConfig *tls.Config, protector SocketProtector) error {
 	udpConn, transport, ipConn, response, err := api.ConnectTunnel(
 		ctx,
 		tlsConfig,
@@ -398,7 +399,7 @@ func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, tlsCo
 		protector.Protect,
 	)
 	if err != nil {
-		return false
+		return err
 	}
 	defer func() {
 		if ipConn != nil {
@@ -411,7 +412,25 @@ func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, tlsCo
 			_ = udpConn.Close()
 		}
 	}()
-	return response != nil && response.StatusCode == 200
+	if response == nil {
+		return errors.New("empty_handshake_response")
+	}
+	if response.StatusCode != 200 {
+		return fmt.Errorf("http_status_%d", response.StatusCode)
+	}
+	return nil
+}
+
+func compactProbeError(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	message := strings.Join(strings.Fields(err.Error()), " ")
+	runes := []rune(message)
+	if len(runes) > 96 {
+		message = string(runes[:96]) + "..."
+	}
+	return message
 }
 
 // Version identifies the source seed and runtime Go version for diagnostics.

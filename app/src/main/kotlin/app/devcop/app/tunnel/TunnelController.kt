@@ -131,7 +131,7 @@ object TunnelController {
     }
 
     /** Starts a bounded endpoint scan. Results accumulate in [scanResults]. */
-    fun scanEndpoints(context: Context, candidates: List<String>, perProbeTimeoutMs: Long = 2_000) {
+    fun scanEndpoints(context: Context, candidates: List<String>, perProbeTimeoutMs: Long = 5_000) {
         _scanResults.value = emptyList()
         if (!EngineFactory.isAvailable) return
         val validated = runCatching { EndpointInput.parse(candidates.joinToString(",")) }.getOrNull()
