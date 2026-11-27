@@ -1,0 +1,16 @@
+# Go build outputs
+/bin/
+*.test
+*.out
+coverage.txt
+
+# Android / gomobile outputs (build from source; do not commit binaries)
+*.aar
+*.so
+*.aar.sha256
+/android/build/
+
+# Local IDE / OS files
+.idea/
+.vscode/
+.DS_Store

@@ -40,3 +40,25 @@ jobs:
           name: devcop-vpn-debug
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 14
+
+  engine-seed:
+    name: Go core seed build and tests (not Android-ready)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine-handoff/go.mod
+          cache-dependency-path: engine-handoff/go.sum
+      - name: Verify dependencies
+        working-directory: engine-handoff
+        run: go mod verify
+      - name: Test core packages
+        working-directory: engine-handoff
+        run: go test ./...
+      - name: Vet core packages
+        working-directory: engine-handoff
+        run: go vet ./...
+      - name: Build core packages
+        working-directory: engine-handoff
+        run: go build -trimpath ./...

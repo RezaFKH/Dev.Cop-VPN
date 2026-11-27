@@ -1,6 +1,6 @@
 # Embedding the MASQUE engine (M1)
 
-The Kotlin layer talks to a single interface: `app.devcop.app.engine.TunnelEngine`
+The Kotlin layer talks to a single interface: `app.devcop.app.engine.TunnelEngine`. A trimmed upstream core seed and Android port checklist for the separate private engine repository are staged in [`engine-handoff/`](../engine-handoff/README.md); this seed is not yet Android-ready.
 (see `app/src/main/kotlin/app/devcop/app/engine/TunnelEngine.kt`). Until the AAR is
 linked, `EngineFactory.create()` returns an "unavailable" implementation and the UI
 honestly reports `engine_not_embedded`.

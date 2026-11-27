@@ -32,6 +32,7 @@ Unofficial Android client for **Cloudflare WARP** using **MASQUE** (CONNECT-IP, 
 - [Feasibility study (English)](docs/feasibility.md) — TUN → MASQUE path, engine choice, performance, privacy, licensing, risks, milestones
 - [خلاصهٔ فارسی امکان‌سنجی](docs/feasibility.fa.md)
 - [Development](docs/development.md) · [Engine contract](docs/engine.md) · [Privacy policy](docs/privacy-policy.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+- [Engine handoff seed](engine-handoff/README.md) — prepared files for the separate private engine repository; source-only, not Android-ready
 
 ## Build
 
