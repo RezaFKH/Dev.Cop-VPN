@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shield -->
+    <path
+        android:fillColor="#E8A33D"
+        android:pathData="M54,14 L82,26 L82,54 C82,71.5 70.4,86.9 54,94 C37.6,86.9 26,71.5 26,54 L26,26 Z" />
+    <!-- Keyhole -->
+    <path
+        android:fillColor="#12141A"
+        android:pathData="M54,38.5 A9.5,9.5 0 1,0 54,57.5 A9.5,9.5 0 0,0 54,38.5 Z M49.5,54.5 L44,74 L64,74 L58.5,54.5 Z" />
+</vector>

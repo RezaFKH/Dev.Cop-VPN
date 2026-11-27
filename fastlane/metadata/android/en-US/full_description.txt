@@ -1,0 +1,1 @@
+Dev.Cop VPN is an unofficial Android client for Cloudflare WARP using MASQUE (CONNECT-IP, RFC 9484). It provides a full-device VPN on Android without root, with registration performed anonymously on-device and an endpoint scanner built in. No ads, no analytics, no tracking. Not affiliated with Cloudflare, Inc.
