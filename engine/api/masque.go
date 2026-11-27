@@ -106,7 +106,13 @@ func PrepareTlsConfig(privKey *ecdsa.PrivateKey, peerPubKey *ecdsa.PublicKey, ce
 //   - *connectip.Conn: The Connect-IP connection instance.
 //   - *http.Response: The response from the Connect-IP handshake.
 //   - error: An error if the connection setup fails.
-func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool) (*net.UDPConn, *http3.Transport, *connectip.Conn, *http.Response, error) {
+func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.Config, connectUri string, endpoint net.Addr, useHTTP2 bool, protectSocket func(int32) bool) (*net.UDPConn, *http3.Transport, *connectip.Conn, *http.Response, error) {
+	if useHTTP2 {
+		return nil, nil, nil, nil, errors.New("HTTP/2 is disabled in the Android engine until socket protection is implemented for it")
+	}
+	if protectSocket == nil {
+		return nil, nil, nil, nil, errors.New("socket protector is required")
+	}
 	template := uritemplate.MustNew(connectUri)
 	additionalHeaders := http.Header{
 		"User-Agent": []string{""},
@@ -145,7 +151,7 @@ func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.
 
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
-		udpConn, tr, ipConn, rsp, err := connectTunnelHTTP3(ctx, tlsConfig, quicConfig, template, additionalHeaders, quicEndpoint)
+		udpConn, tr, ipConn, rsp, err := connectTunnelHTTP3(ctx, tlsConfig, quicConfig, template, additionalHeaders, quicEndpoint, protectSocket)
 		if err == nil {
 			return udpConn, tr, ipConn, rsp, nil
 		}
@@ -160,7 +166,25 @@ func ConnectTunnel(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.
 	return nil, nil, nil, nil, fmt.Errorf("failed to dial connect-ip: %w", lastErr)
 }
 
-func connectTunnelHTTP3(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.Config, template *uritemplate.Template, additionalHeaders http.Header, endpoint *net.UDPAddr) (*net.UDPConn, *http3.Transport, *connectip.Conn, *http.Response, error) {
+func protectUDPConn(conn *net.UDPConn, protectSocket func(int32) bool) error {
+	if conn == nil || protectSocket == nil {
+		return errors.New("socket protector is required")
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return fmt.Errorf("get QUIC socket descriptor: %w", err)
+	}
+	var fd int32 = -1
+	if err := raw.Control(func(rawFD uintptr) { fd = int32(rawFD) }); err != nil {
+		return fmt.Errorf("inspect QUIC socket descriptor: %w", err)
+	}
+	if fd < 0 || !protectSocket(fd) {
+		return errors.New("VpnService.protect rejected QUIC socket")
+	}
+	return nil
+}
+
+func connectTunnelHTTP3(ctx context.Context, tlsConfig *tls.Config, quicConfig *quic.Config, template *uritemplate.Template, additionalHeaders http.Header, endpoint *net.UDPAddr, protectSocket func(int32) bool) (*net.UDPConn, *http3.Transport, *connectip.Conn, *http.Response, error) {
 	var udpConn *net.UDPConn
 	var err error
 	if endpoint.IP.To4() == nil {
@@ -176,6 +200,10 @@ func connectTunnelHTTP3(ctx context.Context, tlsConfig *tls.Config, quicConfig *
 	}
 	if err != nil {
 		return udpConn, nil, nil, nil, err
+	}
+	if err := protectUDPConn(udpConn, protectSocket); err != nil {
+		_ = udpConn.Close()
+		return nil, nil, nil, nil, err
 	}
 
 	// without ConnectionIDLength set, backend occasionally throws PROTOCOL_VIOLATION

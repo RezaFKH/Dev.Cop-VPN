@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	connectip "github.com/Diniboy1123/connect-ip-go"
@@ -124,11 +125,8 @@ func NewNetstackAdapter(dev tun.Device) TunnelDevice {
 	}
 }
 
-// pumpShutdownGrace bounds how long the supervisor waits for both forwarding
-// pumps to exit after an error before spawning a fresh pair. A device-side
-// pump may still be parked in a blocking TUN read during this window; the
-// pumpShutdownGrace bounds how long the supervisor waits for both forwarding
-// pumps to exit after an error before starting a fresh pair.
+// pumpShutdownGrace bounds how long the supervisor waits for forwarding pumps
+// to exit after an error. A device-side pump may remain blocked in a TUN read.
 const pumpShutdownGrace = 2 * time.Second
 
 // CONNECT-IP context ID 0 is encoded as a one-byte QUIC varint. Reserving this
@@ -146,6 +144,11 @@ type MaintainTunnelConfig struct {
 	ReconnectDelay    time.Duration
 	AlwaysReconnect   bool
 	UseHTTP2          bool
+	ProtectSocket     func(fd int32) bool
+	OnConnected       func(endpoint string)
+	OnReconnecting    func(reason string)
+	OnDisconnected    func(reason string)
+	OnStats           func(bytesUp int64, bytesDown int64)
 }
 
 // sleepCtx sleeps for d or until ctx is cancelled, whichever comes first.
@@ -176,6 +179,37 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 //   - ctx: context.Context - The context for the connection.
 //   - cfg: MaintainTunnelConfig - Tunnel maintenance runtime configuration.
 func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
+	var bytesUp atomic.Int64
+	var bytesDown atomic.Int64
+	statsDone := make(chan struct{})
+	statsStop := make(chan struct{})
+	if cfg.OnStats != nil {
+		go func() {
+			defer close(statsDone)
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-statsStop:
+					return
+				case <-ticker.C:
+					cfg.OnStats(bytesUp.Load(), bytesDown.Load())
+				}
+			}
+		}()
+	} else {
+		close(statsDone)
+	}
+	defer func() {
+		if cfg.OnDisconnected != nil {
+			cfg.OnDisconnected("stopped")
+		}
+		close(statsStop)
+		<-statsDone
+	}()
+
 	if cfg.UseHTTP2 {
 		if _, ok := cfg.Endpoint.(*net.TCPAddr); !ok {
 			log.Printf("MaintainTunnel: HTTP/2 mode requires a *net.TCPAddr endpoint, got %T", cfg.Endpoint)
@@ -219,9 +253,13 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			internal.ConnectURI,
 			cfg.Endpoint,
 			cfg.UseHTTP2,
+			cfg.ProtectSocket,
 		)
 		if err != nil {
 			log.Printf("Failed to connect tunnel: %v", err)
+			if cfg.OnReconnecting != nil {
+				cfg.OnReconnecting("connect_failed")
+			}
 			if ipConn != nil {
 				_ = ipConn.Close()
 			}
@@ -238,6 +276,9 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 		}
 		if rsp.StatusCode != 200 {
 			log.Printf("Tunnel connection failed: %s", rsp.Status)
+			if cfg.OnReconnecting != nil {
+				cfg.OnReconnecting("masque_rejected")
+			}
 			_ = ipConn.Close()
 			if tr != nil {
 				_ = tr.Close()
@@ -252,6 +293,9 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 		}
 
 		log.Println("Connected to MASQUE server")
+		if cfg.OnConnected != nil {
+			cfg.OnConnected(cfg.Endpoint.String())
+		}
 
 		errChan := make(chan error, 2)
 		pumpCtx, cancelPumps := context.WithCancel(ctx)
@@ -289,6 +333,7 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 					log.Printf("Error writing to IP connection: %v, continuing...", err)
 					continue
 				}
+				bytesUp.Add(int64(n))
 				packetBufferPool.Put(buf)
 
 				if len(icmp) > 0 {
@@ -323,11 +368,15 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 					errChan <- fmt.Errorf("failed to write to TUN device: %w", err)
 					return
 				}
+				bytesDown.Add(int64(len(packet)))
 			}
 		}()
 
 		err = <-errChan
 		log.Printf("Tunnel connection lost: %v. Reconnecting...", err)
+		if cfg.OnReconnecting != nil {
+			cfg.OnReconnecting("transport_disconnected")
+		}
 
 		cancelPumps()
 		_ = ipConn.Close()
