@@ -50,8 +50,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - name: Install Android SDK and NDK
+      - name: Install Android SDK platform and NDK
         run: sdkmanager "platforms;android-35" "ndk;27.2.12479018"
       - uses: actions/setup-go@v5
         with:
