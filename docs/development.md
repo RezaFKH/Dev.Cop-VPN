@@ -5,7 +5,7 @@
 - `app/` — the Android application (Kotlin + Jetpack Compose, `app.devcop.app`)
 - `docs/` — feasibility study (EN/FA), engine integration contract, privacy policy
 - `fastlane/` — store metadata used by F-Droid later
-- `.github/workflows/` — `ci.yml` (debug build on every push) and `release.yml` (tag → signed release)
+- `.github/workflows/` — `ci.yml` (debug build, unit tests and lint on every push) and `release.yml` (tag → signed release)
 
 ## Prerequisites
 
