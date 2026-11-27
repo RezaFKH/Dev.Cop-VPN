@@ -11,6 +11,11 @@ jobs:
   release:
     name: Build, sign and publish
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +28,7 @@ jobs:
       - name: Set up Gradle (wrapper)
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-wrapper-validation: true
+          validate-wrappers: true
 
       - name: Compute version from tag
         id: version
@@ -39,18 +44,20 @@ jobs:
 
       - name: Check signing secrets
         run: |
-          if [[ -z "${{ secrets.KEYSTORE_BASE64 }}" ]]; then
-            echo "::error::Release APKs must be signed. Set the KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD repository secrets (see docs/development.md)."
-            exit 1
-          fi
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required signing secret: $name (see docs/development.md)."
+              exit 1
+            fi
+          done
 
       - name: Decode keystore
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/devcop.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/devcop.keystore"
           echo "SIGNING_KEYSTORE_PATH=$RUNNER_TEMP/devcop.keystore" >> "$GITHUB_ENV"
-          echo "SIGNING_KEYSTORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }}" >> "$GITHUB_ENV"
-          echo "SIGNING_KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> "$GITHUB_ENV"
-          echo "SIGNING_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          echo "SIGNING_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Assemble release APK
         run: >

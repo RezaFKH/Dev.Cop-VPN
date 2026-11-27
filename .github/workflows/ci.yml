@@ -22,11 +22,14 @@ jobs:
       - name: Set up Gradle (wrapper)
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-wrapper-validation: true
+          validate-wrappers: true
           cache-read-only: false
 
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Run Android lint
+        run: ./gradlew :app:lintDebug --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
