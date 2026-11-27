@@ -1,0 +1,40 @@
+# ---- Android / Gradle ----
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# module-local build outputs
+**/build/
+
+# ---- Signing / secrets (never commit) ----
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+*.p12
+
+# ---- Go (engine) ----
+*.aar
+engine/.gomobile-cache/
+vendor/
+
+# ---- Kotlin / misc ----
+*.kotlin_module
+.kotlin/
+
+# ---- Logs / profiling ----
+*.log
+*.hprof
+
+# ---- OS ----
+Thumbs.db
