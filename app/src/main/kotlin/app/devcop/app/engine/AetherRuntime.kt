@@ -33,8 +33,12 @@ object AetherRuntime {
             _availabilityDiagnostic = if (failure == null) {
                 "native_version_rejected"
             } else {
-                var root = failure
-                while (root.cause != null && root.cause !== root) root = root.cause!!
+                var root: Throwable = failure!!
+                while (true) {
+                    val cause = root.cause ?: break
+                    if (cause === root) break
+                    root = cause
+                }
                 "${root.javaClass.simpleName}: ${root.message.orEmpty()}".take(240)
             }
             return false
