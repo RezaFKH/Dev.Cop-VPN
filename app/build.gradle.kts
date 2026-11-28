@@ -20,7 +20,9 @@ val buildAetherNative by tasks.registering(Exec::class) {
     )
 }
 tasks.configureEach {
-    if (name.startsWith("merge") && name.endsWith("NativeLibs")) {
+    if (name.startsWith("merge") &&
+        (name.endsWith("NativeLibs") || name.endsWith("JniLibFolders"))
+    ) {
         dependsOn(buildAetherNative)
     }
 }
