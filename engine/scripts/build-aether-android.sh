@@ -29,8 +29,18 @@ if ! command -v cargo-ndk >/dev/null 2>&1; then
   cargo install cargo-ndk --locked
 fi
 
-cargo ndk -t "$ABI" --platform 26 build \
-  --manifest-path "$ROOT/engine/aether-android/Cargo.toml" --release
+BUILD_LOG="${TMPDIR:-/tmp}/devcop-aether-android-build.log"
+if cargo ndk -t "$ABI" --platform 26 build \
+  --manifest-path "$ROOT/engine/aether-android/Cargo.toml" --release 2>&1 | tee "$BUILD_LOG"; then
+  :
+else
+  status=${PIPESTATUS[0]}
+  if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
+    details="$(tail -n 70 "$BUILD_LOG" | python3 -c 'import sys; s=sys.stdin.read(); print(s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace(":", "%3A").replace(",", "%2C"))')"
+    echo "::error title=Aether Android native build failed::$details"
+  fi
+  exit "$status"
+fi
 
 mkdir -p "$OUT_DIR/$ABI"
 install -m 0644 "$CARGO_TARGET_DIR/$TARGET/release/libdevcop_aether_android.so" \
