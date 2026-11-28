@@ -9,10 +9,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import app.devcop.app.data.Prefs
@@ -28,10 +38,12 @@ import app.devcop.app.ui.AboutScreen
 import app.devcop.app.ui.DevCopTheme
 import app.devcop.app.ui.EndpointsScreen
 import app.devcop.app.ui.HomeScreen
+import app.devcop.app.ui.KeysScreen
 import app.devcop.app.ui.LocaleHelper
 import app.devcop.app.ui.SettingsScreen
+import kotlinx.coroutines.launch
 
-private enum class AppScreen { Home, Settings, About, Endpoints }
+private enum class AppScreen { Home, Keys, Endpoints, Settings, About }
 
 class MainActivity : ComponentActivity() {
 
@@ -55,7 +67,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             DevCopTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Includes status/navigation bars and display cutouts, including notches.
+                        .windowInsetsPadding(WindowInsets.safeDrawing),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
                     AppRoot()
                 }
             }
@@ -66,16 +84,53 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot() {
     var screen by remember { mutableStateOf(AppScreen.Home) }
-    BackHandler(enabled = screen != AppScreen.Home) { screen = AppScreen.Home }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
 
-    when (screen) {
-        AppScreen.Home -> HomeScreen(
-            onSettings = { screen = AppScreen.Settings },
-            onAbout = { screen = AppScreen.About },
-            onEndpoints = { screen = AppScreen.Endpoints },
-        )
-        AppScreen.Settings -> SettingsScreen(onBack = { screen = AppScreen.Home })
-        AppScreen.About -> AboutScreen(onBack = { screen = AppScreen.Home })
-        AppScreen.Endpoints -> EndpointsScreen(onBack = { screen = AppScreen.Home })
+    BackHandler(enabled = drawerState.isOpen || screen != AppScreen.Home) {
+        if (drawerState.isOpen) scope.launch { drawerState.close() }
+        else screen = AppScreen.Home
     }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp),
+                )
+                DrawerItem(AppScreen.Home, screen, R.string.menu_home) { screen = it; scope.launch { drawerState.close() } }
+                DrawerItem(AppScreen.Keys, screen, R.string.menu_keys) { screen = it; scope.launch { drawerState.close() } }
+                DrawerItem(AppScreen.Endpoints, screen, R.string.menu_endpoints) { screen = it; scope.launch { drawerState.close() } }
+                DrawerItem(AppScreen.Settings, screen, R.string.menu_settings) { screen = it; scope.launch { drawerState.close() } }
+                DrawerItem(AppScreen.About, screen, R.string.menu_about) { screen = it; scope.launch { drawerState.close() } }
+            }
+        },
+    ) {
+        when (screen) {
+            AppScreen.Home -> HomeScreen(onMenu = openDrawer, onEndpoints = { screen = AppScreen.Endpoints })
+            AppScreen.Keys -> KeysScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+            AppScreen.Endpoints -> EndpointsScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+            AppScreen.Settings -> SettingsScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+            AppScreen.About -> AboutScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+        }
+    }
+}
+
+@Composable
+private fun DrawerItem(
+    destination: AppScreen,
+    current: AppScreen,
+    label: Int,
+    onSelect: (AppScreen) -> Unit,
+) {
+    NavigationDrawerItem(
+        label = { Text(stringResource(label)) },
+        selected = current == destination,
+        onClick = { onSelect(destination) },
+        modifier = Modifier.padding(horizontal = 12.dp),
+    )
 }

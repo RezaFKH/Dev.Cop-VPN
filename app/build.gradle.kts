@@ -4,28 +4,35 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val engineAar = layout.buildDirectory.file("generated/engine/devcop-engine.aar")
-val buildEngineAar by tasks.registering(Exec::class) {
-    inputs.dir(rootProject.file("engine"))
-    outputs.file(engineAar)
-    onlyIf { !engineAar.get().asFile.isFile }
+val aetherJniLibs = layout.buildDirectory.dir("generated/aether/jniLibs")
+val includeAetherNative = providers.gradleProperty("includeAetherNative")
+    .map(String::toBoolean)
+    .orElse(true)
+val buildAetherNative by tasks.registering(Exec::class) {
+    inputs.dir(rootProject.file("engine/aether-android"))
+    inputs.dir(rootProject.file("third_party/aether-upstream"))
+    outputs.file(aetherJniLibs.map { it.file("arm64-v8a/libdevcop_aether_android.so") })
+    onlyIf { includeAetherNative.get() }
     workingDir(rootProject.projectDir)
     commandLine(
-        rootProject.file("engine/scripts/build-android.sh").absolutePath,
-        engineAar.get().asFile.parentFile.absolutePath,
+        rootProject.file("engine/scripts/build-aether-android.sh").absolutePath,
+        aetherJniLibs.get().asFile.absolutePath,
     )
 }
 tasks.configureEach {
-    if (name.startsWith("compile") && (name.contains("Kotlin") || name.contains("Java"))) {
-        dependsOn(buildEngineAar)
+    if (name.startsWith("merge") && name.endsWith("NativeLibs")) {
+        dependsOn(buildAetherNative)
     }
 }
 
 android {
+    sourceSets.getByName("main").jniLibs.srcDir(aetherJniLibs)
+
     namespace = "app.devcop.app"
     compileSdk = 35
 
     defaultConfig {
+        ndk { abiFilters += "arm64-v8a" }
         // Stable application ID confirmed by the owner; Kotlin namespace remains app.devcop.app.
         applicationId = "app.devcopvpn.app"
         minSdk = 26
@@ -99,8 +106,6 @@ kotlin {
 }
 
 dependencies {
-    implementation(files(engineAar))
-
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)

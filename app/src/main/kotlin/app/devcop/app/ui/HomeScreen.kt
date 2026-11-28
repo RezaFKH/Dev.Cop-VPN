@@ -1,7 +1,6 @@
 package app.devcop.app.ui
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -41,8 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Menu
 import app.devcop.app.R
 import app.devcop.app.data.Prefs
 import app.devcop.app.engine.EngineFactory
@@ -51,11 +49,7 @@ import app.devcop.app.tunnel.TunnelState
 import app.devcop.app.tunnel.TunnelStats
 
 @Composable
-fun HomeScreen(
-    onSettings: () -> Unit,
-    onAbout: () -> Unit,
-    onEndpoints: () -> Unit,
-) {
+fun HomeScreen(onMenu: () -> Unit, onEndpoints: () -> Unit) {
     val context = LocalContext.current
     val state by TunnelController.state.collectAsState()
     val stats by TunnelController.stats.collectAsState()
@@ -103,11 +97,8 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                 )
             }
-            IconButton(onClick = onSettings) {
-                Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.menu_settings))
-            }
-            IconButton(onClick = onAbout) {
-                Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.menu_about))
+            IconButton(onClick = onMenu) {
+                Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu))
             }
         }
 

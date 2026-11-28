@@ -11,15 +11,18 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	connectip "github.com/Diniboy1123/connect-ip-go"
 	"github.com/RezaFKH/devcop-app/engine/api"
 	"github.com/RezaFKH/devcop-app/engine/internal"
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
+	"golang.zx2c4.com/wireguard/tun/netstack"
 )
 
 const (
@@ -242,13 +245,18 @@ func waitFor(done <-chan struct{}, timeout time.Duration) {
 	}
 }
 
-// ScanEndpoints runs bounded, on-device MASQUE CONNECT-IP handshakes. Candidate
-// addresses must be IP literals; hostnames are rejected to prevent DNS leaks.
+// ScanEndpoints runs bounded, on-device MASQUE CONNECT-IP probes followed by a
+// TCP data-plane check over the established tunnel. Candidate addresses must be
+// IP literals; hostnames are rejected to prevent DNS leaks.
 func (e *Engine) ScanEndpoints(configJSON string, candidatesJSON string, timeoutMillis int64, protector SocketProtector, listener ScanListener) error {
 	if protector == nil || listener == nil {
 		return errors.New("protector_and_listener_required")
 	}
-	_, privateKey, peerKey, err := parseConfig(configJSON)
+	cfg, privateKey, peerKey, err := parseConfig(configJSON)
+	if err != nil {
+		return err
+	}
+	localAddrs, err := scanLocalAddresses(cfg)
 	if err != nil {
 		return err
 	}
@@ -287,9 +295,28 @@ func (e *Engine) ScanEndpoints(configJSON string, candidatesJSON string, timeout
 			}
 			e.mu.Unlock()
 		}()
-		runScan(ctx, candidates, tlsConfig, time.Duration(timeoutMillis)*time.Millisecond, protector, listener)
+		runScan(ctx, candidates, localAddrs, tlsConfig, time.Duration(timeoutMillis)*time.Millisecond, protector, listener)
 	}()
 	return nil
+}
+
+func scanLocalAddresses(cfg deviceConfig) ([]netip.Addr, error) {
+	addresses := make([]netip.Addr, 0, 2)
+	for _, raw := range []string{cfg.IPv4, cfg.IPv6} {
+		host := strings.TrimSpace(strings.SplitN(raw, "/", 2)[0])
+		if host == "" {
+			continue
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.IsGlobalUnicast() || addr.IsLinkLocalUnicast() || addr.IsMulticast() {
+			return nil, errors.New("invalid_device_address")
+		}
+		addresses = append(addresses, addr)
+	}
+	if len(addresses) == 0 {
+		return nil, errors.New("missing_device_address")
+	}
+	return addresses, nil
 }
 
 func validateCandidates(candidates []string) ([]string, error) {
@@ -319,7 +346,7 @@ func validateCandidates(candidates []string) ([]string, error) {
 	return validated, nil
 }
 
-func runScan(ctx context.Context, candidates []string, tlsConfig *tls.Config, timeout time.Duration, protector SocketProtector, listener ScanListener) {
+func runScan(ctx context.Context, candidates []string, localAddrs []netip.Addr, tlsConfig *tls.Config, timeout time.Duration, protector SocketProtector, listener ScanListener) {
 	jobs := make(chan string)
 	var workers sync.WaitGroup
 	workerCount := min(maxScanConcurrency, len(candidates))
@@ -333,7 +360,7 @@ func runScan(ctx context.Context, candidates []string, tlsConfig *tls.Config, ti
 				}
 				started := time.Now()
 				probeCtx, cancel := context.WithTimeout(ctx, timeout)
-				reachable, errorCode := probeEndpoint(probeCtx, endpoint, tlsConfig, timeout, protector)
+				reachable, errorCode := probeEndpoint(probeCtx, endpoint, localAddrs, tlsConfig, timeout, protector)
 				cancel()
 				var rttMillis float64
 				if reachable {
@@ -355,7 +382,7 @@ feed:
 	workers.Wait()
 }
 
-func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, timeout time.Duration, protector SocketProtector) (bool, string) {
+func probeEndpoint(ctx context.Context, endpoint string, localAddrs []netip.Addr, tlsConfig *tls.Config, timeout time.Duration, protector SocketProtector) (bool, string) {
 	ip := net.ParseIP(endpoint)
 	if ip == nil {
 		return false, "invalid_endpoint"
@@ -366,7 +393,7 @@ func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, 
 	// networks where QUIC/UDP is restricted. Reserve the remainder for H3.
 	h2Budget := timeout * 2 / 3
 	h2Ctx, cancel := context.WithTimeout(ctx, h2Budget)
-	h2Err := probeTransport(h2Ctx, &net.TCPAddr{IP: ip, Port: 443}, true, tlsConfig, protector)
+	h2Err := probeTransport(h2Ctx, &net.TCPAddr{IP: ip, Port: 443}, true, localAddrs, tlsConfig, protector)
 	cancel()
 	if h2Err == nil {
 		return true, ""
@@ -380,7 +407,7 @@ func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, 
 		return false, "h2:" + compactProbeError(h2Err)
 	}
 	h3Ctx, cancel := context.WithTimeout(ctx, remaining)
-	h3Err := probeTransport(h3Ctx, &net.UDPAddr{IP: ip, Port: 443}, false, tlsConfig, protector)
+	h3Err := probeTransport(h3Ctx, &net.UDPAddr{IP: ip, Port: 443}, false, localAddrs, tlsConfig, protector)
 	cancel()
 	if h3Err == nil {
 		return true, ""
@@ -388,7 +415,7 @@ func probeEndpoint(ctx context.Context, endpoint string, tlsConfig *tls.Config, 
 	return false, "h2:" + compactProbeError(h2Err) + "; h3:" + compactProbeError(h3Err)
 }
 
-func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, tlsConfig *tls.Config, protector SocketProtector) error {
+func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, localAddrs []netip.Addr, tlsConfig *tls.Config, protector SocketProtector) error {
 	udpConn, transport, ipConn, response, err := api.ConnectTunnel(
 		ctx,
 		tlsConfig,
@@ -418,6 +445,64 @@ func probeTransport(ctx context.Context, endpoint net.Addr, useHTTP2 bool, tlsCo
 	if response.StatusCode != 200 {
 		return fmt.Errorf("http_status_%d", response.StatusCode)
 	}
+	if ipConn == nil {
+		return errors.New("empty_connect_ip_session")
+	}
+	return verifyTunnelData(ctx, ipConn, localAddrs)
+}
+
+// verifyTunnelData distinguishes a CONNECT-IP control-plane response from a
+// usable data path. It routes a TCP handshake through a private userspace stack
+// over the established CONNECT-IP session; no host DNS or physical-network
+// sockets are used for this second-stage check.
+func verifyTunnelData(ctx context.Context, ipConn *connectip.Conn, localAddrs []netip.Addr) error {
+	device, stack, err := netstack.CreateNetTUN(localAddrs, []netip.Addr{netip.MustParseAddr("1.1.1.1")}, defaultMTU)
+	if err != nil {
+		return errors.New("probe_stack_unavailable")
+	}
+	pumpCtx, cancel := context.WithCancel(ctx)
+	var pumps sync.WaitGroup
+	pumps.Add(2)
+	go func() {
+		defer pumps.Done()
+		buf := make([]byte, defaultMTU+256)
+		bufs, sizes := [][]byte{buf}, []int{0}
+		for pumpCtx.Err() == nil {
+			if _, err := device.Read(bufs, sizes, 0); err != nil {
+				return
+			}
+			if _, err := ipConn.WritePacket(buf[:sizes[0]]); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer pumps.Done()
+		buf := make([]byte, defaultMTU+256)
+		for pumpCtx.Err() == nil {
+			n, err := ipConn.ReadPacket(buf, true)
+			if err != nil {
+				return
+			}
+			if _, err := device.Write([][]byte{buf[:n]}, 0); err != nil {
+				return
+			}
+		}
+	}()
+	defer func() {
+		cancel()
+		_ = device.Close()
+		_ = ipConn.Close()
+		pumps.Wait()
+	}()
+
+	probeCtx, cancelProbe := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancelProbe()
+	conn, err := stack.DialContext(probeCtx, "tcp", "1.1.1.1:443")
+	if err != nil {
+		return errors.New("data_plane_unverified")
+	}
+	_ = conn.Close()
 	return nil
 }
 

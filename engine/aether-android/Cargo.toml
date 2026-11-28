@@ -1,0 +1,14 @@
+[package]
+name = "devcop-aether-android"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+name = "devcop_aether_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+aether = { path = "../../third_party/aether-upstream/aether" }
+jni = "0.21.1"
+serde_json = "1"

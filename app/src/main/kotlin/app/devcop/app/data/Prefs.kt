@@ -3,7 +3,7 @@ package app.devcop.app.data
 import android.content.Context
 import app.devcop.app.ui.AppLanguage
 
-/** Non-secret preferences (UI choices, TOS acceptance). Secrets live in [SecureStore]. */
+/** Non-secret UI preferences. Aether identity secrets live in its mode-0600 app-private file. */
 class Prefs private constructor(context: Context) {
 
     private val prefs =

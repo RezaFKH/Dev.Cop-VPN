@@ -34,6 +34,14 @@
     <string name="menu_settings">Settings</string>
     <string name="menu_about">About</string>
     <string name="menu_home">Home</string>
+    <string name="menu_keys">MASQUE key</string>
+    <string name="menu_endpoints">Endpoint Scanner</string>
+    <string name="open_menu">Open navigation menu</string>
+    <string name="keys_title">MASQUE key</string>
+    <string name="keys_body">Get a WARP MASQUE identity through Aether’s native provisioning flow, corresponding to PattNG’s --register masque key-registration step. The key is created by the core and kept in this app’s private storage; it is never sent to a third-party key service or shown in logs.</string>
+    <string name="keys_ready_title">MASQUE key is ready</string>
+    <string name="keys_ready_body">The identity is stored on this device and ready for the Aether MASQUE tunnel. Private key material is not displayed or exported.</string>
+    <string name="keys_get_button">Get MASQUE key</string>
 
     <string name="settings_title">Settings</string>
     <string name="language_label">Language</string>
@@ -44,20 +52,21 @@
     <string name="device_name_hint">e.g. My Pixel 9</string>
     <string name="endpoint_override_label">Endpoint override</string>
     <string name="endpoint_override_hint">API or scanned result</string>
-    <string name="endpoint_override_helper">A single IPv4 or IPv6 address. Leave empty to use the registered endpoint.</string>
+    <string name="endpoint_override_helper">An IPv4 or IPv6 address. Leave empty to use Aether’s last scanned endpoint (or scan automatically).</string>
     <string name="endpoint_override_invalid">Enter exactly one valid IPv4 or IPv6 address, without a port.</string>
     <string name="settings_saved">Settings saved.</string>
     <string name="reset_identity">Reset identity</string>
-    <string name="reset_identity_body">This deletes the WARP device registration on Cloudflare (best effort) and wipes the local keys. The next connection registers a brand-new identity.</string>
+    <string name="reset_identity_body">This removes the locally stored Aether identity and cached endpoint. The next registration provisions a new identity. The app does not currently revoke the remote device registration.</string>
     <string name="reset_identity_confirm">Reset</string>
     <string name="reset_identity_cancel">Cancel</string>
-    <string name="engine_unavailable_line">Tunnel engine: not embedded in this build</string>
+    <string name="engine_unavailable_line">Aether native core: unavailable in this build</string>
+    <string name="engine_available_line">Tunnel engine: Aether MASQUE · arm64</string>
 
     <string name="about_title">About Dev.Cop VPN</string>
     <string name="about_version">Version %1$s (build %2$d)</string>
     <string name="about_engine">Tunnel engine: %1$s</string>
     <string name="oss_title">Open source licenses</string>
-    <string name="oss_list">\u2022 usque (MIT, © 2025 Diniboy1123)\n\u2022 connect-ip-go (MIT, © 2025 Diniboy1123)\n\u2022 quic-go (MIT)\n\u2022 wireguard-go (MIT)\n\u2022 Kotlin, kotlinx.coroutines (Apache-2.0)\n\u2022 Jetpack Compose, AndroidX (Apache-2.0)\n\u2022 Apache-2.0 (this app)</string>
+    <string name="oss_list">\u2022 Aether (AGPL-3.0-only) — MASQUE tunnel and endpoint scanner\n\u2022 jni-rs (MIT/Apache-2.0)\n\u2022 Kotlin, kotlinx.coroutines (Apache-2.0)\n\u2022 Jetpack Compose, AndroidX (Apache-2.0)\n\u2022 Apache-2.0 (Dev.Cop source; APK redistribution requires AGPL review)</string>
     <string name="disclaimer">Dev.Cop VPN is an unofficial client. It is not affiliated with, endorsed by, or connected to Cloudflare, Inc. \u201cCloudflare\u201d and \u201cWARP\u201d are trademarks of Cloudflare, Inc. The app is provided as-is, without warranty of any kind; the availability and behaviour of the WARP service is outside our control.</string>
     <string name="privacy_summary">Dev.Cop VPN collects no data and contains no analytics or crash-reporting SDKs. Registration is anonymous. All traffic you send through the tunnel transits Cloudflare\u2019s network; see the privacy policy for details.</string>
     <string name="privacy_policy">Read the privacy policy</string>
@@ -73,16 +82,33 @@
     <string name="err_engine_failed_closed">The tunnel engine failed. Traffic is blocked by the active VPN interface; disconnect to restore normal networking.</string>
 
     <string name="scan_title">Endpoint scanner</string>
-    <string name="scan_body">Probe candidate WARP endpoints from this phone with a real MASQUE handshake and pick the fastest. Runs only when you tap the button.</string>
-    <string name="scan_candidates">Candidates (comma-separated)</string>
-    <string name="scan_start">Start scan</string>
+    <string name="scan_body">Aether scans Cloudflare MASQUE gateway ranges and checks the CONNECT-IP data path. Auto tries HTTP/3 first and falls back to HTTP/2. The scan uses MASQUE ports 443, 500, 1701, 4500, 4443, 8443, and 8095; Thorough sweeps complete IPv4 /24 ranges on HTTP/2.</string>
+    <string name="scan_mode">Scan quality: %1$s</string>
+    <string name="scan_transport">MASQUE carrier: %1$s</string>
+    <string name="scan_transport_auto">Auto (H3, then H2 fallback)</string>
+    <string name="scan_transport_h2">HTTP/2 over TCP (range scan)</string>
+    <string name="scan_transport_h3">HTTP/3 over QUIC</string>
+    <string name="scan_range_info">HTTP/2 range pool: 162.159.198.0/24, 162.159.199.0/24, 2606:4700:103::/48, and 2606:4700:104::/48. Only Cloudflare MASQUE gateway ranges are scanned.</string>
+    <string name="scan_ip_family">IP families: %1$s</string>
+    <string name="scan_ipv4">IPv4</string>
+    <string name="scan_ipv6">IPv6</string>
+    <string name="scan_dual_stack">IPv4 + IPv6</string>
+    <string name="scan_mode_balanced">Balanced</string>
+    <string name="scan_mode_verified">Verified</string>
+    <string name="scan_mode_thorough">Thorough</string>
+    <string name="scan_mode_ironclad">Ironclad — real HTTP check</string>
+    <string name="scan_start">Scan endpoints</string>
+    <string name="scan_running">Scanning…</string>
+    <string name="scan_cancel">Cancel scan</string>
+    <string name="scan_progress">Testing candidate gateways and verifying tunnel traffic. The thorough and ironclad modes can take several minutes.</string>
+    <string name="scan_requires_registration">Register this device before scanning endpoints.</string>
+    <string name="scan_timeout">The scan timed out. Try Balanced mode or scan again.</string>
+    <string name="scan_failed">No endpoint passed the selected validation mode. Check the network and try again.</string>
     <string name="scan_best">Recommended: %1$s</string>
     <string name="scan_result_ok">%1$s — %2$.0f ms</string>
+    <string name="scan_result_carrier">Verified carrier: %1$s</string>
     <string name="scan_result_fail">%1$s — %2$s</string>
-    <string name="scan_engine_unavailable">Endpoint probing is disabled until the MASQUE engine is included. No network probes are sent by this build.</string>
-    <string name="scan_no_candidates">Enter at least one endpoint IP address.</string>
-    <string name="scan_too_many_candidates">Enter no more than 24 endpoint addresses per scan.</string>
-    <string name="scan_invalid_candidate">Use IPv4 or IPv6 addresses only; hostnames and ports are not accepted.</string>
+    <string name="scan_engine_unavailable">The Aether native core is not available in this build.</string>
 
     <string name="back">Back</string>
 </resources>

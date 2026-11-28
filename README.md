@@ -8,9 +8,9 @@ Unofficial Android client for **Cloudflare WARP** using **MASQUE** (CONNECT-IP, 
 
 - Android app, Kotlin + Jetpack Compose, bilingual UI (فارسی / English)
 - Full-device VPN via `VpnService` (no root required)
-- Cloudflare WARP over MASQUE CONNECT-IP (HTTP/2 and HTTP/3 transports, ECDSA P-256, TLS endpoint public-key pinning)
-- WARP device registration performed **on-device** against Cloudflare's registration API (user consents to Cloudflare's Terms of Service in-app)
-- **On-device endpoint scanner** (real MASQUE handshake measurements; no PC needed)
+- Cloudflare WARP over Aether MASQUE CONNECT-IP through Android `VpnService` (HTTP/2, arm64)
+- WARP identity provisioning performed on-device by Aether after the user accepts Cloudflare's Terms of Service
+- **On-device Aether endpoint scanner** with transport-specific candidate pools, selectable scan quality, IPv4/IPv6 support, and data-plane validation
 - Minimal connect/status UI (UI polish lands after v1.0.0)
 - Zero telemetry, zero ads, zero analytics
 
@@ -23,21 +23,23 @@ Unofficial Android client for **Cloudflare WARP** using **MASQUE** (CONNECT-IP, 
 ## Current state
 
 - ✅ Feasibility study (see below)
-- ✅ App skeleton: bilingual UI, VpnService, registration client, CI + release workflow
-- 🚧 **Tunnel engine not embedded yet** — the app can create a WARP identity but cannot open the tunnel. Integration contract: [docs/engine.md](docs/engine.md)
-- ⏳ Endpoint scanner (lands with the engine)
+- ✅ App shell: bilingual UI, VpnService, on-device Aether identity provisioning, CI + release workflow
+- ✅ Android service, native Aether identity/scanner bridge, and TUN tunnel lifecycle are wired together in source
+- 🚧 **Not device-verified in this environment** — Rust/Android toolchains are absent here. The app now builds the arm64 Aether library by default; run CI and retest on POCO X5 Pro before treating it as release-ready.
+- ⚠️ Aether is AGPL-3.0-only. APK redistribution is not cleared; see the license and integration notes before publishing.
 
 ## Documentation
 
 - [Feasibility study (English)](docs/feasibility.md) — TUN → MASQUE path, engine choice, performance, privacy, licensing, risks, milestones
 - [خلاصهٔ فارسی امکان‌سنجی](docs/feasibility.fa.md)
-- [Development](docs/development.md) · [Engine contract](docs/engine.md) · [Privacy policy](docs/privacy-policy.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
-- [MASQUE engine source](engine/README.md) — separate Go module in this repository, MIT-licensed; core seed only, not Android-ready
+- [Android engine & scanner](docs/engine.md) · [Development](docs/development.md) · [Privacy policy](docs/privacy-policy.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+- [Aether integration notes (فارسی)](docs/aether-android-integration.fa.md)
+- [Aether source](third_party/aether-upstream/UPSTREAM.md) — AGPL-3.0-only vendored native MASQUE core · [Go reference engine](engine/README.md) — retained source, not packaged in the app
 
 ## Build
 
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:assembleDebug -PincludeAetherNative=true
 ```
 
 See [docs/development.md](docs/development.md) for SDK requirements, signing and the release process.

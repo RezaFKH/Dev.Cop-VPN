@@ -3,22 +3,29 @@
 ## Layout
 
 - `app/` — Android application (Kotlin + Jetpack Compose; application ID `app.devcopvpn.app`)
-- `engine/` — Go MASQUE core, its own `go.mod` and MIT license; Android port is still pending
-- `docs/` — feasibility study (EN/FA), engine integration contract, privacy policy
-- `fastlane/` — store metadata used by F-Droid later
-- `.github/workflows/` — `ci.yml` (debug build, unit tests and lint on every push) and `release.yml` (tag → signed release)
+- `engine/aether-android/` — JNI bridge for the Aether Rust core
+- `third_party/aether-upstream/` — pinned Aether source snapshot (AGPL-3.0-only); see `UPSTREAM.md`
+- `engine/` — retained Go reference/legacy implementation and its tests; it is no longer packaged as the Android tunnel engine
+- `docs/` — design, privacy, licensing and development notes
+- `.github/workflows/` — CI, Aether native build and release workflows
 
 ## Prerequisites
 
-- Android Studio (latest stable) **or** command line: JDK 17, Android SDK (platform 35, build-tools 35), Gradle via the committed wrapper (`./gradlew`).
-- The app alone needs JDK 17 and Android SDK. To work on `engine/`, install the Go version pinned by `engine/go.mod` (currently Go 1.26.3); the Android gomobile/NDK build steps will be documented once the binding exists. See `docs/engine.md`.
+- JDK 17, Android SDK platform 35 and Gradle via the committed wrapper.
+- Rust stable with the `aarch64-linux-android` target, `cargo-ndk`, CMake/Ninja and Android NDK 27.2.12479018 for the native Aether library.
+- Go 1.26.3 only when running the legacy/reference engine checks (`cd engine && go test ./...`).
+
+Aether is AGPL-3.0-only. Keep its source and notices with the integration. APK redistribution remains subject to a separate source-availability and combined-work license review; the fact that the build succeeds is not approval to publish it.
 
 ## Build
 
 ```bash
-./gradlew :app:assembleDebug   # debug APK → app/build/outputs/apk/debug/
-./gradlew :app:assembleRelease # release APK (unsigned unless signing env vars are set)
+./gradlew :app:assembleDebug -PincludeAetherNative=true
+./gradlew :app:testDebugUnitTest -PincludeAetherNative=true
+./gradlew :app:lintDebug -PincludeAetherNative=true
 ```
+
+The native build defaults on and targets `arm64-v8a`; pass `-PincludeAetherNative=false` only for source/UI work that does not need the VPN core. Such an APK will report the native engine as unavailable and is not a usable VPN build. The JNI library is built from the vendored source; generated `.so` files are not committed.
 
 ## Local signing (release builds)
 
@@ -36,7 +43,7 @@ export SIGNING_KEYSTORE_PATH=~/devcop-release.jks
 export SIGNING_KEYSTORE_PASSWORD=…
 export SIGNING_KEY_ALIAS=devcop
 export SIGNING_KEY_PASSWORD=…
-./gradlew :app:assembleRelease
+./gradlew :app:assembleRelease -PincludeAetherNative=true
 ```
 
 ## CI secrets for `release.yml`

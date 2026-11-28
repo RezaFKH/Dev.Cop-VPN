@@ -8,6 +8,31 @@ import (
 	"testing"
 )
 
+func TestScanLocalAddressesAcceptsRegisteredCIDRAddresses(t *testing.T) {
+	got, err := scanLocalAddresses(deviceConfig{
+		IPv4: "172.16.0.2/32",
+		IPv6: "2606:4700:110:8765::2/128",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].String() != "172.16.0.2" || got[1].String() != "2606:4700:110:8765::2" {
+		t.Fatalf("unexpected scan addresses: %v", got)
+	}
+}
+
+func TestScanLocalAddressesRejectsInvalidOrEmptyAddresses(t *testing.T) {
+	for _, cfg := range []deviceConfig{
+		{},
+		{IPv4: "not-an-ip"},
+		{IPv6: "0.0.0.0/32"},
+	} {
+		if _, err := scanLocalAddresses(cfg); err == nil {
+			t.Errorf("scanLocalAddresses(%+v) unexpectedly succeeded", cfg)
+		}
+	}
+}
+
 func TestValidateCandidatesNormalizesAndDeduplicates(t *testing.T) {
 	got, err := validateCandidates([]string{"162.159.198.1", "[2001:db8::1]", "162.159.198.1"})
 	if err != nil {

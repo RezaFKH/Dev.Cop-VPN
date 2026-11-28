@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Menu
 import app.devcop.app.BuildConfig
 import app.devcop.app.R
 import app.devcop.app.engine.EngineFactory
@@ -33,7 +34,7 @@ private const val PRIVACY_POLICY_URL =
     "https://github.com/RezaFKH/devcop-app/blob/main/docs/privacy-policy.md"
 
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(onBack: () -> Unit, onMenu: () -> Unit) {
     val context = LocalContext.current
     val engineVersion = remember { EngineFactory.create().version() }
 
@@ -51,7 +52,14 @@ fun AboutScreen(onBack: () -> Unit) {
                     contentDescription = stringResource(R.string.back),
                 )
             }
-            Text(stringResource(R.string.about_title), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                stringResource(R.string.about_title),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onMenu) {
+                Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu))
+            }
         }
 
         Text(

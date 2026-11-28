@@ -32,12 +32,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Menu
 import app.devcop.app.R
 import app.devcop.app.data.Prefs
+import app.devcop.app.engine.EngineFactory
 import app.devcop.app.tunnel.TunnelController
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onMenu: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { Prefs.get(context) }
 
@@ -62,7 +64,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                     contentDescription = stringResource(R.string.back),
                 )
             }
-            Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineSmall)
+            Text(
+                stringResource(R.string.settings_title),
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onMenu) {
+                Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.open_menu))
+            }
         }
 
         Text(stringResource(R.string.language_label), style = MaterialTheme.typography.titleMedium)
@@ -149,7 +158,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         HorizontalDivider()
 
         Text(
-            stringResource(R.string.engine_unavailable_line),
+            stringResource(if (EngineFactory.isAvailable) R.string.engine_available_line else R.string.engine_unavailable_line),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
         )

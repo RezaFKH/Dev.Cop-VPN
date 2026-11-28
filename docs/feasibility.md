@@ -2,11 +2,13 @@
 
 **TUN → MASQUE data path, performance, privacy & licensing**
 
-- **Status:** v1 draft — for owner sign-off before v0.1 engine PoC
+- **Status:** Historical planning study; the Go/usque engine recommendation below has been superseded by the PattNG/Aether-based implementation path described in `development.md` and `engine.md`.
 - **Date:** 2026-11-27
 - **Scope:** v1 of Dev.Cop VPN — Android, Kotlin + Jetpack Compose, full-device VPN via `VpnService`, Cloudflare WARP over MASQUE (CONNECT-IP, RFC 9484), on-device endpoint scanner. UI polish comes later; a minimal connect/status interface is still required.
 - **Out of scope (v1, explicit):** PattNG/v2rayNG config output, local SOCKS proxy. These are deferred, not rejected.
 - **Persian summary:** see [`feasibility.fa.md`](feasibility.fa.md)
+
+> **Architecture notice (2026-11-27):** The implementation now uses the vendored AGPL-3.0-only Aether core for identity, scanning and the Android TUN tunnel, following PattNG's integration pattern. The Go/usque recommendations and estimates below are historical and are not a description of the packaged app. No performance or device-compatibility claim is verified yet, and APK distribution is not license-cleared.
 
 ---
 
@@ -196,15 +198,17 @@ No onboarding flow, no theming work, no animations in v1 — per owner's instruc
 
 ## 6. On-device endpoint scanner
 
-**Purpose:** choose the fastest reachable WARP MASQUE endpoint from the phone itself (no PC needed).
+**Purpose:** choose a MASQUE gateway from the phone itself and verify it can carry traffic before the app reports success.
 
-**Design:**
-- Candidate list is **configurable**; default = registered endpoint + a shipped list of known WARP ranges/IPs (`162.159.192.0/24`, `162.159.193.0/24`, `162.159.195.0/24`, `162.159.197.0/24`, `162.159.198.0/24`, `162.159.204.0/24`, `188.114.96.0/24`, `188.114.97.0/24` — samples, list maintained in app assets + updatable remotely later). Scanner is **opt-in** (user tap or network change), never silent on metered networks without consent.
-- Probe = real MASQUE handshake attempt: QUIC Initial → handshake with client cert → CONNECT-IP request → measure time to HTTP 200 (or to first handshake byte for a cheaper L1 tier). Timeout ~2 s, concurrency **≤ 24**, total scan **< 15 s** for ~50 candidates.
-- Metrics per endpoint: reachable (bool), handshake RTT (ms, median of 2), error class (UDP blocked / timeout / TLS / HTTP status). Persist last scan; `Connect()` uses best endpoint; fall back to registered endpoint.
-- Implementation lives **in the Go engine** (shares TLS/cert code — no duplication), exposed via gomobile: `ScanEndpoints(json, timeoutMs) → json`. Kotlin only renders progress.
-- **Etiquette/ToS:** probes are the user's own egress to Cloudflare anycast IPs; small counts, aggressive rate limiting; no amplification tricks; document behavior. Not a port scanner.
-- Censorship angle: on heavily filtered networks, UDP/443 to some ranges may fail while others pass — that is precisely the scanner's value; also supports manual endpoint entry (user-sourced IPs) without app update.
+**Current design:**
+- Android delegates to the Aether Rust core used by the tunnel; Kotlin does not maintain its own stale endpoint list. Aether chooses candidates and ports according to transport, IP-family availability and scan mode.
+- The UI exposes `balanced`, `verified`, `thorough`, and `ironclad` modes, and IPv4, IPv6 or dual-stack scans. The result is one selected `IP:port` with its measured RTT.
+- A handshake/control-plane reply alone is not treated as proof of usability. Aether's validation checks data through CONNECT-IP; `ironclad` does a real HTTP round-trip. On connect, the app uses the same Aether identity, selected peer and core.
+- Manual endpoint override is an explicit single IP (port 443); otherwise the app reuses a last-known-good scanned endpoint or runs the balanced scan before connecting.
+- WarpScout is an independent reference for why transport-specific pools, retries and data-plane validation matter. Its pool constants are not copied blindly; Aether owns the candidate strategy for the production transport.
+- Scan is user-initiated in the scanner screen or triggered as part of an explicit Connect action. It does not run continuously in the background.
+
+**Validation still required:** run all scan modes on actual IPv4-only/IPv6-only/dual-stack networks, confirm the best endpoint has real HTTP/data response, and measure mobile latency, battery and timeout behavior. No scanner result is considered device-verified until this test passes.
 
 ---
 
@@ -212,7 +216,7 @@ No onboarding flow, no theming work, no animations in v1 — per owner's instruc
 
 | Dimension | Assessment |
 |---|---|
-| Throughput (arm64, QUIC/H3) | Expect **100–400 Mbps** down / 40–150 up depending on device, ISP, endpoint distance. quic-go benefits from ARMv8 AES extensions; UDP GSO/GRO is **not** reliably usable from Android Go → below Linux desktop numbers. HTTP/2 CONNECT-IP is protected and available as an alternate. Current Android builds try HTTP/2 first based on the owner's successful cross-network PattNG test, then alternate to HTTP/3 after a failed connection; retune only after POCO device measurements. |
+| Throughput (arm64, Aether MASQUE) | **Not measured in Dev.Cop yet.** Aether's Android TUN path prefers HTTP/2 initially and alternates HTTP/2/HTTP/3 on reconnect. Measure on POCO X5 Pro and multiple networks before making throughput claims. |
 | Latency | +1–3 ms vs. raw UDP; vs. WireGuard, MASQUE adds CONNECT-IP encapsulation — negligible for interactive use. |
 | CPU | AES-GCM in userspace: ~0.5–1 core saturated at 250 Mbps on mid-range ARM. Battery measurable: mitigation = keepalive 15–25 s (NAT timeouts are ~30 s+), no wakelock abuse, rely on FGS. |
 | Memory | Engine footprint ~30–60 MB RSS (buffer pools + QUIC state); watch for leaks across reconnects — usque historically had reconnect-pump edge cases; our fork adds a generation counter test. |
@@ -232,7 +236,7 @@ Benchmark plan (M1/M2): iperf3 to a VPS through the tunnel, 60 s UDP+TCP, arm64 
 | Data | Collected by app? | Leaves device? |
 |---|---|---|
 | Device identity keys (ECDSA) | generated & stored on-device | only as public key to Cloudflare during enrollment |
-| Registration id / access token | on-device, **Keystore-encrypted** | to Cloudflare API only |
+| Aether identity (keys, token, addresses) | on-device in Aether's mode-0600 file under private no-backup storage; not yet wrapped by Android Keystore | to Cloudflare's WARP API and MASQUE tunnel only |
 | Traffic contents | processed in memory | to Cloudflare (it is the VPN exit) |
 | Traffic metadata (dest IPs, DNS) | not logged | visible to Cloudflare |
 | App telemetry / analytics | **none** | n/a |
@@ -243,11 +247,11 @@ Benchmark plan (M1/M2): iperf3 to a VPS through the tunnel, 60 s UDP+TCP, arm64 
 
 ### 8.2 Security requirements
 
-- Keys & tokens: Android **Keystore**-backed encryption (AES-256-GCM) via `EncryptedFile`/`EncryptedSharedPreferences`; never in plain prefs, never in logs, excluded from backup/`allowBackup="false"` for the secrets file.
+- Keys & tokens: Aether currently writes its identity with Unix mode `0600` under Android private `noBackupFilesDir`; this is sandboxed and excluded from backup, but is **not Android Keystore envelope encryption**. Do not claim Keystore protection until that is implemented. Never log credentials or registration JSON.
 - Tunnel TCB pinning as in usque (endpoint pubkey pin); `InsecureSkipVerify` of carrier TLS is correct **only** together with the pin callback — our fork must keep both together and document it; add a CI check that fails if pinning is disabled without an explicit `AllowInsecureTunnel` build flag (dev builds only).
 - No self-signed CA injection, no custom trust stores.
 - Registration headers mimic the official Android app — document in README (need for API interop, not impersonation for deception).
-- "Reset identity": deletes device on Cloudflare (`DELETE /reg/{id}` w/ token), wipes local secrets, forces fresh registration on next connect. Users should be able to walk away clean.
+- "Reset identity" currently wipes the local Aether identity and cached endpoint. It does not yet revoke the remote Cloudflare registration; UI must say so clearly until remote revocation is implemented.
 - Export: standard E2E TLS ⇒ Android/Play crypto self-classification is "no restricted encryption" territory (same class as browsers); GitHub distribution needs no filing; Play Console asks the standard questionnaire — answer truthfully when we publish there.
 
 ### 8.3 Required legal/UX artifacts before public release

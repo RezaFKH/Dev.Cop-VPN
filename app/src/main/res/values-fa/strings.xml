@@ -34,6 +34,14 @@
     <string name="menu_settings">تنظیمات</string>
     <string name="menu_about">درباره</string>
     <string name="menu_home">خانه</string>
+    <string name="menu_keys">کلید MASQUE</string>
+    <string name="menu_endpoints">اسکنر Endpoint</string>
+    <string name="open_menu">بازکردن منوی کناری</string>
+    <string name="keys_title">کلید MASQUE</string>
+    <string name="keys_body">هویت WARP MASQUE از مسیر provision بومی Aether ساخته می‌شود؛ معادل مرحلهٔ ثبت کلید --register masque در PattNG. هسته کلید را می‌سازد و در فضای خصوصی همین اپ نگه می‌دارد؛ کلید به سرویس کلید شخص ثالث فرستاده یا در گزارش‌ها نمایش داده نمی‌شود.</string>
+    <string name="keys_ready_title">کلید MASQUE آماده است</string>
+    <string name="keys_ready_body">هویت روی همین دستگاه ذخیره شده و برای تونل Aether MASQUE آماده است. محتوای کلید خصوصی نمایش داده یا صادر نمی‌شود.</string>
+    <string name="keys_get_button">دریافت کلید MASQUE</string>
 
     <string name="settings_title">تنظیمات</string>
     <string name="language_label">زبان</string>
@@ -44,20 +52,21 @@
     <string name="device_name_hint">مثلاً Pixel 9 من</string>
     <string name="endpoint_override_label">اندپوینت دستی</string>
     <string name="endpoint_override_hint">IP که می‌خواهید استفاده شود</string>
-    <string name="endpoint_override_helper">یک آدرس IPv4 یا IPv6. برای استفاده از اندپوینت ثبت‌شده خالی بگذارید.</string>
+    <string name="endpoint_override_helper">یک آدرس IPv4 یا IPv6. برای استفاده از آخرین اندپوینت اسکن‌شده یا اسکن خودکار خالی بگذارید.</string>
     <string name="endpoint_override_invalid">دقیقاً یک آدرس معتبر IPv4 یا IPv6 و بدون پورت وارد کنید.</string>
     <string name="settings_saved">تنظیمات ذخیره شد.</string>
     <string name="reset_identity">بازنشانی هویت</string>
-    <string name="reset_identity_body">این کار ابتدا تلاش می‌کند دستگاه را روی سرورهای کلودفلر حذف کند (بهترین‌تلاش) و سپس کلیدهای محلی را پاک می‌کند. اتصال بعدی هویتی کاملاً جدید می‌سازد.</string>
+    <string name="reset_identity_body">این کار هویت Aether و اندپوینت ذخیره‌شده را از دستگاه پاک می‌کند. ثبت بعدی هویت تازه‌ای می‌سازد. در حال حاضر ثبت دستگاه از راه دور باطل نمی‌شود.</string>
     <string name="reset_identity_confirm">بازنشانی</string>
     <string name="reset_identity_cancel">انصراف</string>
-    <string name="engine_unavailable_line">موتور تونل: در این نسخه تعبیه نشده است</string>
+    <string name="engine_unavailable_line">هستهٔ بومی Aether در این نسخه در دسترس نیست</string>
+    <string name="engine_available_line">موتور تونل: Aether MASQUE · arm64</string>
 
     <string name="about_title">درباره Dev.Cop VPN</string>
     <string name="about_version">نسخه %1$s (بیلد %2$d)</string>
     <string name="about_engine">موتور تونل: %1$s</string>
     <string name="oss_title">مجوزهای متن‌باز</string>
-    <string name="oss_list">\u2022 usque (MIT, © 2025 Diniboy1123)\n\u2022 connect-ip-go (MIT, © 2025 Diniboy1123)\n\u2022 quic-go (MIT)\n\u2022 wireguard-go (MIT)\n\u2022 Kotlin و kotlinx.coroutines (Apache-2.0)\n\u2022 Jetpack Compose و AndroidX (Apache-2.0)\n\u2022 Apache-2.0 (همین اپ)</string>
+    <string name="oss_list">\u2022 Aether (AGPL-3.0-only) — تونل MASQUE و اسکنر اندپوینت\n\u2022 jni-rs (MIT/Apache-2.0)\n\u2022 Kotlin و kotlinx.coroutines (Apache-2.0)\n\u2022 Jetpack Compose و AndroidX (Apache-2.0)\n\u2022 کد Dev.Cop با Apache-2.0؛ توزیع APK نیازمند بازبینی مجوز AGPL است</string>
     <string name="disclaimer">Dev.Cop VPN یک کلاینت غیررسمی است؛ هیچ ارتباط، تأیید یا وابستگی‌ای با شرکت Cloudflare Inc. ندارد. «Cloudflare» و «WARP» علائم تجاری Cloudflare Inc. هستند. این اپ بدون هیچ‌گونه ضمانت ارائه می‌شود؛ در دسترس بودن و رفتار سرویس WARP خارج از کنترل ماست.</string>
     <string name="privacy_summary">Dev.Cop VPN هیچ داده‌ای جمع نمی‌کند و هیچ SDK آنالیز یا گزارش کرش ندارد. ثبت‌نام ناشناس است. تمام ترافیکی که از تونل می‌فرستید از شبکهٔ کلودفلر عبور می‌کند؛ جزئیات در سیاست حریم خصوصی آمده است.</string>
     <string name="privacy_policy">خواندن سیاست حریم خصوصی</string>
@@ -73,16 +82,33 @@
     <string name="err_engine_failed_closed">موتور تونل خطا داد. رابط VPN فعال است و ترافیک را مسدود می‌کند؛ برای بازگشت شبکه عادی، اتصال را قطع کنید.</string>
 
     <string name="scan_title">اسکنر اندپوینت</string>
-    <string name="scan_body">اندپوینت‌های کاندید WARP را از همین گوشی با handshake واقعی MASQUE تست کنید و سریع‌ترین را انتخاب کنید. فقط با زدن دکمه اجرا می‌شود.</string>
-    <string name="scan_candidates">کاندیدها (با کاما جدا کنید)</string>
-    <string name="scan_start">شروع اسکن</string>
+    <string name="scan_body">Aether رنج‌های درگاه Cloudflare MASQUE را اسکن و مسیر دادهٔ CONNECT-IP را بررسی می‌کند. حالت خودکار ابتدا HTTP/3 را می‌آزماید و در صورت نبود نتیجه به HTTP/2 می‌رود. پورت‌های MASQUE شامل 443، 500، 1701، 4500، 4443، 8443 و 8095 هستند؛ اسکن کامل در HTTP/2 همهٔ آدرس‌های IPv4 در /24 را بررسی می‌کند.</string>
+    <string name="scan_mode">کیفیت اسکن: %1$s</string>
+    <string name="scan_transport">حامل MASQUE: %1$s</string>
+    <string name="scan_transport_auto">خودکار (ابتدا H3، سپس H2)</string>
+    <string name="scan_transport_h2">HTTP/2 روی TCP (اسکن رنج)</string>
+    <string name="scan_transport_h3">HTTP/3 روی QUIC</string>
+    <string name="scan_range_info">رنج HTTP/2: ‏162.159.198.0/24، ‏162.159.199.0/24، ‏2606:4700:103::/48 و ‏2606:4700:104::/48. فقط رنج‌های درگاه Cloudflare MASQUE اسکن می‌شوند.</string>
+    <string name="scan_ip_family">خانوادهٔ IP: %1$s</string>
+    <string name="scan_ipv4">IPv4</string>
+    <string name="scan_ipv6">IPv6</string>
+    <string name="scan_dual_stack">IPv4 و IPv6</string>
+    <string name="scan_mode_balanced">متعادل</string>
+    <string name="scan_mode_verified">تأییدشده</string>
+    <string name="scan_mode_thorough">کامل</string>
+    <string name="scan_mode_ironclad">قطعی — آزمون واقعی HTTP</string>
+    <string name="scan_start">اسکن اندپوینت‌ها</string>
+    <string name="scan_running">در حال اسکن…</string>
+    <string name="scan_cancel">لغو اسکن</string>
+    <string name="scan_progress">در حال آزمایش gatewayها و بررسی ترافیک تونل. حالت‌های کامل و قطعی ممکن است چند دقیقه طول بکشند.</string>
+    <string name="scan_requires_registration">برای اسکن اندپوینت‌ها ابتدا دستگاه را ثبت کنید.</string>
+    <string name="scan_timeout">زمان اسکن تمام شد. حالت متعادل را امتحان کنید یا دوباره اسکن کنید.</string>
+    <string name="scan_failed">هیچ اندپوینتی از آزمون انتخاب‌شده عبور نکرد. شبکه را بررسی و دوباره تلاش کنید.</string>
     <string name="scan_best">پیشنهاد: %1$s</string>
     <string name="scan_result_ok">%1$s — %2$.0f ms</string>
+    <string name="scan_result_carrier">حامل تأییدشده: %1$s</string>
     <string name="scan_result_fail">%1$s — %2$s</string>
-    <string name="scan_engine_unavailable">تا زمان افزودن موتور MASQUE، تست اندپوینت غیرفعال است. این نسخه هیچ بستهٔ آزمایشی‌ای به شبکه نمی‌فرستد.</string>
-    <string name="scan_no_candidates">حداقل یک آدرس IP اندپوینت وارد کنید.</string>
-    <string name="scan_too_many_candidates">در هر اسکن حداکثر ۲۴ آدرس وارد کنید.</string>
-    <string name="scan_invalid_candidate">فقط آدرس IPv4 یا IPv6 وارد کنید؛ نام میزبان و پورت پذیرفته نیست.</string>
+    <string name="scan_engine_unavailable">هستهٔ بومی Aether در این نسخه در دسترس نیست.</string>
 
     <string name="back">بازگشت</string>
 </resources>

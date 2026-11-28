@@ -23,9 +23,10 @@ keystore.properties
 signing.properties
 *.p12
 
-# ---- Go (engine) ----
+# ---- Go / Rust engine builds ----
 *.aar
 engine/.gomobile-cache/
+**/target/
 vendor/
 
 # ---- Kotlin / misc ----
