@@ -45,7 +45,7 @@ jobs:
             exit 0
           fi
           status=${PIPESTATUS[0]}
-          details="$(tail -n 70 "$BUILD_LOG" | python3 -c 'import sys; s=sys.stdin.read(); print(s.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace(":", "%3A").replace(",", "%2C"))')"
+          details="$( { grep -E '(^e: |^.*.kt:[0-9]+:[0-9]+:| error:)' "$BUILD_LOG" | tail -n 30 || true; echo '--- build tail ---'; tail -n 35 "$BUILD_LOG"; } | python3 -c 'import sys; s=sys.stdin.read(); print(s.replace("%", "%25").replace(chr(13), "%0D").replace(chr(10), "%0A").replace(":", "%3A").replace(",", "%2C"))')"
           echo "::error title=Gradle debug APK build failed::$details"
           exit "$status"
 

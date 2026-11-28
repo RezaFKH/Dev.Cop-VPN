@@ -3,7 +3,19 @@ name: Aether Android core
 on:
   push:
     branches: ["**"]
+    paths:
+      - ".github/workflows/aether-android.yml"
+      - "app/build.gradle.kts"
+      - "app/src/main/java/**"
+      - "engine/**"
+      - "third_party/aether-upstream/**"
   pull_request:
+    paths:
+      - ".github/workflows/aether-android.yml"
+      - "app/build.gradle.kts"
+      - "app/src/main/java/**"
+      - "engine/**"
+      - "third_party/aether-upstream/**"
 
 jobs:
   build-aarch64:
