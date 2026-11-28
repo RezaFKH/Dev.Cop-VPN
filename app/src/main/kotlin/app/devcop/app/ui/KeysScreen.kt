@@ -89,6 +89,14 @@ fun KeysScreen(onBack: () -> Unit, onMenu: () -> Unit) {
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Text(
+                    stringResource(
+                        R.string.scan_engine_diagnostic,
+                        EngineFactory.availabilityDiagnostic ?: "unknown",
+                    ),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(

@@ -132,6 +132,7 @@ private class AetherTunnelEngine : TunnelEngine {
 
 object EngineFactory {
     val isAvailable: Boolean get() = AetherRuntime.available
+    val availabilityDiagnostic: String? get() = AetherRuntime.availabilityDiagnostic
 
     fun create(): TunnelEngine = AetherTunnelEngine()
 }

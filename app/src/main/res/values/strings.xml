@@ -6,7 +6,6 @@
     <string name="action_connect">Connect</string>
     <string name="action_disconnect">Disconnect</string>
     <string name="action_register">Create WARP identity</string>
-    <string name="action_scan">Scan endpoints</string>
     <string name="action_save">Save</string>
 
     <string name="state_idle">Disconnected</string>
@@ -25,7 +24,7 @@
 
     <string name="stats_up_down">↑ %1$s  ↓ %2$s</string>
 
-    <string name="err_engine_not_embedded">This build does not embed the VPN engine yet. It can create a WARP identity, but it cannot open the tunnel. A full engine build is coming in the next release.</string>
+    <string name="err_engine_not_embedded">The Aether native VPN core could not be loaded. Check the diagnostic below and install the latest arm64 test build.</string>
     <string name="err_not_registered">Create a WARP identity first.</string>
     <string name="err_tun_establish_failed">The system refused to create the VPN interface. Another VPN may be active.</string>
     <string name="err_vpn_revoked">VPN permission was revoked by the system.</string>
@@ -108,7 +107,8 @@
     <string name="scan_result_ok">%1$s — %2$.0f ms</string>
     <string name="scan_result_carrier">Verified carrier: %1$s</string>
     <string name="scan_result_fail">%1$s — %2$s</string>
-    <string name="scan_engine_unavailable">The Aether native core is not available in this build.</string>
+    <string name="scan_engine_unavailable">The Aether native core could not be loaded.</string>
+    <string name="scan_engine_diagnostic">Load diagnostic: %1$s</string>
 
     <string name="back">Back</string>
 </resources>

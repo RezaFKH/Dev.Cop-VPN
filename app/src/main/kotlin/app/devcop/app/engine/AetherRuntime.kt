@@ -18,11 +18,27 @@ object AetherRuntime {
     private const val SCAN_TIMEOUT_MS = 20 * 60 * 1000L
     private val lock = Mutex()
     @Volatile private var cached: AetherIdentity? = null
+    @Volatile private var _availabilityDiagnostic: String? = null
+
+    val availabilityDiagnostic: String? get() = _availabilityDiagnostic
 
     val available: Boolean
-        get() = runCatching {
-            JSONObject(AetherNative.nativeVersion()).optBoolean("ok")
-        }.getOrDefault(false)
+        get() {
+            val result = runCatching { JSONObject(AetherNative.nativeVersion()).optBoolean("ok") }
+            if (result.isSuccess && result.getOrDefault(false)) {
+                _availabilityDiagnostic = null
+                return true
+            }
+            val failure = result.exceptionOrNull()
+            _availabilityDiagnostic = if (failure == null) {
+                "native_version_rejected"
+            } else {
+                var root = failure
+                while (root.cause != null && root.cause !== root) root = root.cause!!
+                "${root.javaClass.simpleName}: ${root.message.orEmpty()}".take(240)
+            }
+            return false
+        }
 
     fun identityFile(context: Context): File =
         File(File(context.noBackupFilesDir, "aether"), "masque-identity.toml")

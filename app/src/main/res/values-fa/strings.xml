@@ -6,7 +6,6 @@
     <string name="action_connect">اتصال</string>
     <string name="action_disconnect">قطع اتصال</string>
     <string name="action_register">ساخت هویت WARP</string>
-    <string name="action_scan">اسکن اندپوینت‌ها</string>
     <string name="action_save">ذخیره</string>
 
     <string name="state_idle">قطع است</string>
@@ -25,7 +24,7 @@
 
     <string name="stats_up_down">↑ %1$s  ↓ %2$s</string>
 
-    <string name="err_engine_not_embedded">این نسخه هنوز موتور VPN را ندارد؛ می‌تواند هویت WARP بسازد ولی تونل باز نمی‌شود. موتور کامل در نسخهٔ بعدی می‌آید.</string>
+    <string name="err_engine_not_embedded">هستهٔ بومی VPN از Aether بارگذاری نشد. پیام تشخیصی زیر را بررسی و آخرین بیلد آزمایشی arm64 را نصب کنید.</string>
     <string name="err_not_registered">اول هویت WARP بسازید.</string>
     <string name="err_tun_establish_failed">سیستم اجازه ساخت رابط VPN را نداد؛ احتمالاً VPN دیگری فعال است.</string>
     <string name="err_vpn_revoked">دسترسی VPN توسط سیستم لغو شد.</string>
@@ -108,7 +107,8 @@
     <string name="scan_result_ok">%1$s — %2$.0f ms</string>
     <string name="scan_result_carrier">حامل تأییدشده: %1$s</string>
     <string name="scan_result_fail">%1$s — %2$s</string>
-    <string name="scan_engine_unavailable">هستهٔ بومی Aether در این نسخه در دسترس نیست.</string>
+    <string name="scan_engine_unavailable">هستهٔ بومی Aether بارگذاری نشد.</string>
+    <string name="scan_engine_diagnostic">جزئیات بارگذاری: %1$s</string>
 
     <string name="back">بازگشت</string>
 </resources>

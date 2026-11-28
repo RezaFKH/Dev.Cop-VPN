@@ -24,7 +24,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,10 +48,11 @@ import app.devcop.app.tunnel.TunnelState
 import app.devcop.app.tunnel.TunnelStats
 
 @Composable
-fun HomeScreen(onMenu: () -> Unit, onEndpoints: () -> Unit) {
+fun HomeScreen(onMenu: () -> Unit) {
     val context = LocalContext.current
     val state by TunnelController.state.collectAsState()
     val stats by TunnelController.stats.collectAsState()
+    val engineAvailable = EngineFactory.isAvailable
 
     var hasIdentity by remember { mutableStateOf(TunnelController.isRegistered(context)) }
     var tosChecked by remember { mutableStateOf(Prefs.get(context).tosAccepted) }
@@ -108,6 +108,8 @@ fun HomeScreen(onMenu: () -> Unit, onEndpoints: () -> Unit) {
         // ---- identity / connect actions
         if (!hasIdentity) {
             RegisterCard(
+                engineAvailable = engineAvailable,
+                engineDiagnostic = EngineFactory.availabilityDiagnostic,
                 tosChecked = tosChecked,
                 onTosChanged = { checked ->
                     tosChecked = checked
@@ -171,11 +173,6 @@ fun HomeScreen(onMenu: () -> Unit, onEndpoints: () -> Unit) {
             }
         }
 
-        // ---- endpoints entry
-        OutlinedButton(onClick = onEndpoints, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.action_scan))
-        }
-
         val engineVersion = remember { EngineFactory.create().version() }
         Text(
             text = engineVersion,
@@ -225,6 +222,8 @@ private fun StatusCard(state: TunnelState, stats: TunnelStats) {
 
 @Composable
 private fun RegisterCard(
+    engineAvailable: Boolean,
+    engineDiagnostic: String?,
     tosChecked: Boolean,
     onTosChanged: (Boolean) -> Unit,
     registering: Boolean,
@@ -240,6 +239,18 @@ private fun RegisterCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
             )
+            if (!engineAvailable) {
+                Text(
+                    stringResource(R.string.err_engine_not_embedded),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
+                    stringResource(R.string.scan_engine_diagnostic, engineDiagnostic ?: "unknown"),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = tosChecked, onCheckedChange = onTosChanged)
                 Text(
@@ -262,7 +273,7 @@ private fun RegisterCard(
             }
             Button(
                 onClick = onRegister,
-                enabled = tosChecked && !registering,
+                enabled = engineAvailable && tosChecked && !registering,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (registering) {

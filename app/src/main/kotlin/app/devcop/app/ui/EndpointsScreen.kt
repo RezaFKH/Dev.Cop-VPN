@@ -91,6 +91,14 @@ fun EndpointsScreen(onBack: () -> Unit, onMenu: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
+            Text(
+                stringResource(
+                    R.string.scan_engine_diagnostic,
+                    EngineFactory.availabilityDiagnostic ?: "unknown",
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         } else if (!registered) {
             Text(
                 stringResource(R.string.scan_requires_registration),

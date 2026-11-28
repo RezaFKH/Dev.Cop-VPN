@@ -23,13 +23,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
@@ -93,29 +96,38 @@ private fun AppRoot() {
         else screen = AppScreen.Home
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet {
-                Text(
-                    text = stringResource(R.string.app_name),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp),
-                )
-                DrawerItem(AppScreen.Home, screen, R.string.menu_home) { screen = it; scope.launch { drawerState.close() } }
-                DrawerItem(AppScreen.Keys, screen, R.string.menu_keys) { screen = it; scope.launch { drawerState.close() } }
-                DrawerItem(AppScreen.Endpoints, screen, R.string.menu_endpoints) { screen = it; scope.launch { drawerState.close() } }
-                DrawerItem(AppScreen.Settings, screen, R.string.menu_settings) { screen = it; scope.launch { drawerState.close() } }
-                DrawerItem(AppScreen.About, screen, R.string.menu_about) { screen = it; scope.launch { drawerState.close() } }
+    val contentLayoutDirection = LocalLayoutDirection.current
+    // Keep the navigation rail on the physical right, matching the app bar's hamburger,
+    // while restoring the user's language direction inside both the sheet and screen content.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                CompositionLocalProvider(LocalLayoutDirection provides contentLayoutDirection) {
+                    ModalDrawerSheet {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp),
+                        )
+                        DrawerItem(AppScreen.Home, screen, R.string.menu_home) { screen = it; scope.launch { drawerState.close() } }
+                        DrawerItem(AppScreen.Keys, screen, R.string.menu_keys) { screen = it; scope.launch { drawerState.close() } }
+                        DrawerItem(AppScreen.Endpoints, screen, R.string.menu_endpoints) { screen = it; scope.launch { drawerState.close() } }
+                        DrawerItem(AppScreen.Settings, screen, R.string.menu_settings) { screen = it; scope.launch { drawerState.close() } }
+                        DrawerItem(AppScreen.About, screen, R.string.menu_about) { screen = it; scope.launch { drawerState.close() } }
+                    }
+                }
+            },
+        ) {
+            CompositionLocalProvider(LocalLayoutDirection provides contentLayoutDirection) {
+                when (screen) {
+                    AppScreen.Home -> HomeScreen(onMenu = openDrawer)
+                    AppScreen.Keys -> KeysScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+                    AppScreen.Endpoints -> EndpointsScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+                    AppScreen.Settings -> SettingsScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+                    AppScreen.About -> AboutScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
+                }
             }
-        },
-    ) {
-        when (screen) {
-            AppScreen.Home -> HomeScreen(onMenu = openDrawer, onEndpoints = { screen = AppScreen.Endpoints })
-            AppScreen.Keys -> KeysScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
-            AppScreen.Endpoints -> EndpointsScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
-            AppScreen.Settings -> SettingsScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
-            AppScreen.About -> AboutScreen(onBack = { screen = AppScreen.Home }, onMenu = openDrawer)
         }
     }
 }

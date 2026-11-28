@@ -49,6 +49,15 @@ jobs:
           echo "::error title=Gradle debug APK build failed::$details"
           exit "$status"
 
+      - name: Verify APK bundles Aether native core
+        run: |
+          apk="$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' -print -quit)"
+          test -n "$apk"
+          unzip -Z1 "$apk" | grep -Fxq 'lib/arm64-v8a/libdevcop_aether_android.so' || {
+            echo "::error::Debug APK is missing lib/arm64-v8a/libdevcop_aether_android.so"
+            exit 1
+          }
+
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest -PincludeAetherNative=true --stacktrace
 
