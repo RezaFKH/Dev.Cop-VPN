@@ -30,6 +30,7 @@ if ! command -v cargo-ndk >/dev/null 2>&1; then
 fi
 
 BUILD_LOG="${TMPDIR:-/tmp}/devcop-aether-android-build.log"
+cd "$ROOT/engine/aether-android"
 if cargo ndk -t "$ABI" --platform 26 build \
   --manifest-path "$ROOT/engine/aether-android/Cargo.toml" --release 2>&1 | tee "$BUILD_LOG"; then
   :
