@@ -149,7 +149,9 @@ where
     );
 
     runtime.spawn(async move {
-        let outcome = AssertUnwindSafe(work(cancel, state.clone())).catch_unwind().await;
+        let outcome = AssertUnwindSafe(work(cancel, state.clone()))
+            .catch_unwind()
+            .await;
         let reply = match outcome {
             Ok(Ok(value)) => ok_value(value),
             Ok(Err(message)) => error_value(message),
@@ -370,8 +372,7 @@ pub unsafe extern "C" fn aether_tun_start(
                 _ = cancel.wait() => return Ok(json!({"state": "stopped"})),
                 result = job_ech(payload.ech, api::Transport::Masque) => result?,
             };
-            let (stage_tx, mut stage_rx) =
-                tokio::sync::watch::channel("connecting".to_string());
+            let (stage_tx, mut stage_rx) = tokio::sync::watch::channel("connecting".to_string());
             let tunnel = crate::run_masque_tun(
                 &identity,
                 peer,
@@ -573,7 +574,9 @@ pub unsafe extern "C" fn aether_scan_start(identity: u64, payload: *const c_char
                     if allow_h2_fallback && transport == api::Transport::Masque =>
                 {
                     request.masque_use_h2 = true;
-                    api::scan(&identity, &request, &cancel).await.map_err(describe)?
+                    api::scan(&identity, &request, &cancel)
+                        .await
+                        .map_err(describe)?
                 }
                 Err(error) => return Err(describe(error)),
             };

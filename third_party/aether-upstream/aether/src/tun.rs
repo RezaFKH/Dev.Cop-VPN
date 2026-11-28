@@ -122,7 +122,10 @@ pub async fn pump(
         tokio::spawn(async move {
             let mut buffer = vec![0u8; MAX_IP_PACKET];
             loop {
-                let n = tun.read_packet(&mut buffer).await.map_err(AetherError::Io)?;
+                let n = tun
+                    .read_packet(&mut buffer)
+                    .await
+                    .map_err(AetherError::Io)?;
                 if n == 0 {
                     return Err(AetherError::Other("TUN returned an empty packet".into()));
                 }

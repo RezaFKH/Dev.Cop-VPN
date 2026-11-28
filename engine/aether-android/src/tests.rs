@@ -32,7 +32,8 @@ fn scan_and_identity_summaries_keep_only_non_secret_fields() {
 
     let stats: serde_json::Value = serde_json::from_str(&safe_reply(
         r#"{"ok":true,"state":"running","bytes_up":1234,"bytes_down":5678,"private_key":"secret"}"#,
-    )).unwrap();
+    ))
+    .unwrap();
     assert_eq!(stats["bytes_up"], 1234);
     assert_eq!(stats["bytes_down"], 5678);
     assert!(!stats.to_string().contains("secret"));

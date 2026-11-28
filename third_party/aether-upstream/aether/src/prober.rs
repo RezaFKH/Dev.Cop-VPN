@@ -624,10 +624,7 @@ pub async fn hunt_best_gateway_avoiding(
     let mut effective_ip = probe.ip;
     // A UDP route check would incorrectly suppress IPv6 when the selected carrier is
     // HTTP/2/TCP (the common case on networks that block QUIC).
-    if probe.ip.want_v6()
-        && !probe.use_h2
-        && !crate::masque_h2::enabled()
-        && !host_has_ipv6().await
+    if probe.ip.want_v6() && !probe.use_h2 && !crate::masque_h2::enabled() && !host_has_ipv6().await
     {
         if probe.ip.want_v4() {
             log::warn!("[-] host has no IPv6 route; falling back to IPv4-only scan");
@@ -638,7 +635,13 @@ pub async fn hunt_best_gateway_avoiding(
         }
     }
     let candidates = leave_out(
-        build_candidates(&st, &probe.ports, effective_ip, zero_trust_mode(), probe.use_h2),
+        build_candidates(
+            &st,
+            &probe.ports,
+            effective_ip,
+            zero_trust_mode(),
+            probe.use_h2,
+        ),
         avoid,
     );
     if !avoid.is_empty() {
@@ -848,7 +851,11 @@ fn build_candidates(
     let primary = ports.first().copied().unwrap_or(443);
     let mut out: Vec<(IpAddr, u16)> = Vec::new();
     let mut seen: HashSet<(IpAddr, u16)> = HashSet::new();
-    let range_ports: Vec<u16> = if use_h2 { ports.to_vec() } else { vec![primary] };
+    let range_ports: Vec<u16> = if use_h2 {
+        ports.to_vec()
+    } else {
+        vec![primary]
+    };
 
     // Regular WARP's IPv4 scan is its gateways alone; a team's is the seeds, then the ranges.
     let (v4_seeds, ranges) = if use_h2 {

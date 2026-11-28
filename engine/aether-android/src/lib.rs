@@ -25,7 +25,9 @@ unsafe extern "C" fn protect_socket(fd: i32) -> bool {
         Err(poisoned) => poisoned.into_inner().as_ref().cloned(),
     };
     let Some(service) = service else { return false };
-    let Ok(mut env) = vm.attach_current_thread() else { return false };
+    let Ok(mut env) = vm.attach_current_thread() else {
+        return false;
+    };
     env.call_method(service.as_obj(), "protect", "(I)Z", &[JValue::Int(fd)])
         .and_then(|value| value.z())
         .unwrap_or(false)
@@ -62,11 +64,31 @@ fn sanitize_value(value: &mut Value) {
             object.retain(|key, _| {
                 matches!(
                     key.as_str(),
-                    "ok" | "error" | "job" | "state" | "stage" | "result" | "identity"
-                        | "version" | "summary" | "endpoint" | "reachable" | "rtt_ms" | "ipv4"
-                        | "ipv6" | "ip" | "port" | "device_id" | "assigned_endpoint"
-                        | "gateway_proxy" | "cert_issued_at" | "organization" | "has_masque_cert"
-                        | "cert_usable" | "bytes_up" | "bytes_down" | "masque_transport"
+                    "ok" | "error"
+                        | "job"
+                        | "state"
+                        | "stage"
+                        | "result"
+                        | "identity"
+                        | "version"
+                        | "summary"
+                        | "endpoint"
+                        | "reachable"
+                        | "rtt_ms"
+                        | "ipv4"
+                        | "ipv6"
+                        | "ip"
+                        | "port"
+                        | "device_id"
+                        | "assigned_endpoint"
+                        | "gateway_proxy"
+                        | "cert_issued_at"
+                        | "organization"
+                        | "has_masque_cert"
+                        | "cert_usable"
+                        | "bytes_up"
+                        | "bytes_down"
+                        | "masque_transport"
                 )
             });
             for (key, child) in object.iter_mut() {
@@ -107,13 +129,18 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeAttach(
     if JVM.get().is_none() && JVM.set(vm).is_err() {
         return 0;
     }
-    let Ok(service) = env.new_global_ref(vpn_service) else { return 0 };
+    let Ok(service) = env.new_global_ref(vpn_service) else {
+        return 0;
+    };
     match service_slot().lock() {
         Ok(mut guard) => *guard = Some(service),
         Err(poisoned) => *poisoned.into_inner() = Some(service),
     }
     let response = unsafe {
-        take_core_reply(aether::ffi::aether_set_socket_protector(Some(protect_socket), true))
+        take_core_reply(aether::ffi::aether_set_socket_protector(
+            Some(protect_socket),
+            true,
+        ))
     };
     if serde_json::from_str::<Value>(&response)
         .ok()
@@ -154,7 +181,10 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeIdentityOpe
     payload: JString<'_>,
 ) -> jstring {
     let Ok(payload) = read_java_string(&mut env, &payload) else {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_payload"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_payload"}).to_string(),
+        );
     };
     let response = unsafe { take_core_reply(aether::ffi::aether_identity_open(payload.as_ptr())) };
     java_string(&mut env, response)
@@ -167,7 +197,10 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeJobPoll(
     job_id: jlong,
 ) -> jstring {
     if job_id < 1 {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_job"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_job"}).to_string(),
+        );
     }
     let response = unsafe { take_core_reply(aether::ffi::aether_job_poll(job_id as u64)) };
     java_string(&mut env, response)
@@ -180,7 +213,10 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeJobCancel(
     job_id: jlong,
 ) -> jstring {
     if job_id < 1 {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_job"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_job"}).to_string(),
+        );
     }
     let response = unsafe { take_core_reply(aether::ffi::aether_job_cancel(job_id as u64)) };
     java_string(&mut env, response)
@@ -193,7 +229,10 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeJobFree(
     job_id: jlong,
 ) -> jstring {
     if job_id < 1 {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_job"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_job"}).to_string(),
+        );
     }
     let response = unsafe { take_core_reply(aether::ffi::aether_job_free(job_id as u64)) };
     java_string(&mut env, response)
@@ -206,11 +245,13 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeIdentityFre
     identity_id: jlong,
 ) -> jstring {
     if identity_id < 1 {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_identity"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_identity"}).to_string(),
+        );
     }
-    let response = unsafe {
-        take_core_reply(aether::ffi::aether_identity_free(identity_id as u64))
-    };
+    let response =
+        unsafe { take_core_reply(aether::ffi::aether_identity_free(identity_id as u64)) };
     java_string(&mut env, response)
 }
 
@@ -222,13 +263,22 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeVerifyStart
     payload: JString<'_>,
 ) -> jstring {
     if identity_id < 1 {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_identity"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_identity"}).to_string(),
+        );
     }
     let Ok(payload) = read_java_string(&mut env, &payload) else {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_payload"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_payload"}).to_string(),
+        );
     };
     let response = unsafe {
-        take_core_reply(aether::ffi::aether_verify_start(identity_id as u64, payload.as_ptr()))
+        take_core_reply(aether::ffi::aether_verify_start(
+            identity_id as u64,
+            payload.as_ptr(),
+        ))
     };
     java_string(&mut env, response)
 }
@@ -241,13 +291,22 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeScanStart(
     payload: JString<'_>,
 ) -> jstring {
     if identity_id < 1 {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_identity"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_identity"}).to_string(),
+        );
     }
     let Ok(payload) = read_java_string(&mut env, &payload) else {
-        return java_string(&mut env, json!({"ok": false, "error": "invalid_payload"}).to_string());
+        return java_string(
+            &mut env,
+            json!({"ok": false, "error": "invalid_payload"}).to_string(),
+        );
     };
     let response = unsafe {
-        take_core_reply(aether::ffi::aether_scan_start(identity_id as u64, payload.as_ptr()))
+        take_core_reply(aether::ffi::aether_scan_start(
+            identity_id as u64,
+            payload.as_ptr(),
+        ))
     };
     java_string(&mut env, response)
 }
@@ -273,7 +332,11 @@ pub extern "system" fn Java_app_devcop_app_engine_AetherNative_nativeTunStart(
         );
     };
     let response = unsafe {
-        take_core_reply(aether::ffi::aether_tun_start(identity_id as u64, payload.as_ptr(), tun_fd))
+        take_core_reply(aether::ffi::aether_tun_start(
+            identity_id as u64,
+            payload.as_ptr(),
+            tun_fd,
+        ))
     };
     java_string(&mut env, response)
 }

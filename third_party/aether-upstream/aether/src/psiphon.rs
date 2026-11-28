@@ -142,7 +142,11 @@ pub fn server_entries() -> Option<PathBuf> {
 }
 
 /// The arguments the client is started with: its config, its data root, and the entries file when there is one.
-fn client_arguments(config_path: &Path, state: &Path, entries: Option<&Path>) -> Vec<std::ffi::OsString> {
+fn client_arguments(
+    config_path: &Path,
+    state: &Path,
+    entries: Option<&Path>,
+) -> Vec<std::ffi::OsString> {
     let mut arguments: Vec<std::ffi::OsString> = vec![
         "-config".into(),
         config_path.as_os_str().to_owned(),
@@ -778,7 +782,10 @@ pub async fn start(
     log::info!("[*] starting psiphon from {}", exe.display());
     let entries = server_entries();
     if let Some(path) = &entries {
-        log::info!("[*] psiphon starts with the server entries in {}", path.display());
+        log::info!(
+            "[*] psiphon starts with the server entries in {}",
+            path.display()
+        );
     }
 
     let mut command = Command::new(&exe);
@@ -1097,21 +1104,33 @@ mod tests {
         clear();
         assert!(server_entries().is_none());
         std::env::set_var("AETHER_PSIPHON_SERVER_ENTRIES", "/nowhere/entries.txt");
-        assert!(server_entries().is_none(), "a file that is not there is no file");
+        assert!(
+            server_entries().is_none(),
+            "a file that is not there is no file"
+        );
 
-        let path = std::env::temp_dir().join(format!("aether-psi-entries-{}.txt", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("aether-psi-entries-{}.txt", std::process::id()));
         std::fs::write(&path, "0 0 0 0 {}\n").expect("write");
         std::env::set_var("AETHER_PSIPHON_SERVER_ENTRIES", &path);
         assert_eq!(server_entries(), Some(path.clone()));
 
-        let with = client_arguments(std::path::Path::new("cfg.json"), std::path::Path::new("state"), Some(&path));
+        let with = client_arguments(
+            std::path::Path::new("cfg.json"),
+            std::path::Path::new("state"),
+            Some(&path),
+        );
         assert_eq!(with.len(), 6);
         assert_eq!(with[0], "-config");
         assert_eq!(with[2], "-dataRootDirectory");
         assert_eq!(with[4], "-serverList");
         assert_eq!(with[5], path.clone().into_os_string());
 
-        let without = client_arguments(std::path::Path::new("cfg.json"), std::path::Path::new("state"), None);
+        let without = client_arguments(
+            std::path::Path::new("cfg.json"),
+            std::path::Path::new("state"),
+            None,
+        );
         assert_eq!(without.len(), 4);
         assert!(!without.iter().any(|a| a == "-serverList"));
 

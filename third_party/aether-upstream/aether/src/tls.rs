@@ -9,8 +9,8 @@ use boring::ssl::{
     SslVerifyMode, SslVersion,
 };
 use boring::x509::X509;
-use ring::digest;
 use foreign_types_shared::ForeignTypeRef;
+use ring::digest;
 
 use crate::consts;
 use crate::error::{AetherError, Result};
@@ -944,7 +944,10 @@ pub struct TlsParams<'a> {
 ///
 fn verify_enabled() -> bool {
     match std::env::var("AETHER_TLS_VERIFY") {
-        Ok(value) => matches!(value.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "on"),
+        Ok(value) => matches!(
+            value.trim().to_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
         Err(_) => team_run(),
     }
 }

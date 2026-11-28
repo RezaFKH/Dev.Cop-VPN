@@ -1982,10 +1982,7 @@ async fn run_masque_tun_once(
             local_ipv4: parse_local_v4(&identity.ipv4),
             quiet: false,
             pin_endpoint: true,
-            expected_pins: consts::MASQUE_PINS
-                .iter()
-                .map(|pin| pin.to_vec())
-                .collect(),
+            expected_pins: consts::MASQUE_PINS.iter().map(|pin| pin.to_vec()).collect(),
             ech_config_list: ech,
         };
         tokio::spawn(masque_h2::run(config, internals, None, Some(validation_tx)))
@@ -3206,9 +3203,13 @@ fn gool_classic() -> bool {
     matches!(
         std::env::var("AETHER_GOOL_MODE").as_deref(),
         Ok("wiw") | Ok("wg") | Ok("classic")
-    ) || ["AETHER_WIW_OUTER_PEER", "AETHER_WIW_INNER_PEER", "AETHER_WIW_PEERS"]
-        .iter()
-        .any(|key| env_value(key).is_some())
+    ) || [
+        "AETHER_WIW_OUTER_PEER",
+        "AETHER_WIW_INNER_PEER",
+        "AETHER_WIW_PEERS",
+    ]
+    .iter()
+    .any(|key| env_value(key).is_some())
 }
 
 fn gool_inner_peers(identity: &account::Identity) -> Result<Vec<SocketAddr>> {
@@ -3216,8 +3217,7 @@ fn gool_inner_peers(identity: &account::Identity) -> Result<Vec<SocketAddr>> {
         return Ok(vec![parse_endpoint(&value)?]);
     }
     let mut peers: Vec<SocketAddr> = Vec::new();
-    let named = std::iter::once(identity.assigned_endpoint.trim())
-        .chain(wireguard::wg_seeds_v4());
+    let named = std::iter::once(identity.assigned_endpoint.trim()).chain(wireguard::wg_seeds_v4());
     for host in named {
         if let Ok(ip) = host.parse::<IpAddr>() {
             let peer = SocketAddr::new(ip, WG_EXAMPLE_PORT);
@@ -3363,7 +3363,10 @@ async fn run_gool_tunnel(
             ..inner_identity.clone()
         };
         if config::save(inner_path, &remembered).is_ok() {
-            log::info!("[+] gool remembers {} as its wireguard endpoint", inner_peer.ip());
+            log::info!(
+                "[+] gool remembers {} as its wireguard endpoint",
+                inner_peer.ip()
+            );
         }
     }
 
