@@ -43,6 +43,12 @@ else
   exit "$status"
 fi
 
+NATIVE_LIB="$CARGO_TARGET_DIR/$TARGET/release/libdevcop_aether_android.so"
+LLVM_READELF="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+if "$LLVM_READELF" --dyn-syms --wide "$NATIVE_LIB" | grep -Eq 'UND +SSL_CTX_set_grease_sigalgs_enabled([@[:space:]]|$)'; then
+  echo "Android Aether library still imports unsupported SSL_CTX_set_grease_sigalgs_enabled" >&2
+  exit 1
+fi
+
 mkdir -p "$OUT_DIR/$ABI"
-install -m 0644 "$CARGO_TARGET_DIR/$TARGET/release/libdevcop_aether_android.so" \
-  "$OUT_DIR/$ABI/libdevcop_aether_android.so"
+install -m 0644 "$NATIVE_LIB" "$OUT_DIR/$ABI/libdevcop_aether_android.so"

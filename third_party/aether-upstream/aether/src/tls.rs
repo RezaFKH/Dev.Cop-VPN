@@ -36,6 +36,10 @@ extern "C" {
         num_cipher_ids: usize,
     ) -> c_int;
 
+    // Cloudflare's custom BoringSSL API is absent from the stock BoringSSL used on Android.
+    // The mobile client keeps this optional fingerprint feature off rather than leaving an
+    // unresolved dynamic symbol that makes System.loadLibrary fail on-device.
+    #[cfg(not(target_os = "android"))]
     fn SSL_CTX_set_grease_sigalgs_enabled(ctx: *mut c_void, enabled: c_int);
 
     fn SSL_set1_client_key_shares(
@@ -316,12 +320,19 @@ impl Fingerprint {
             .set_max_proto_version(Some(SslVersion::TLS1_3))
             .map_err(tls)?;
         builder.set_grease_enabled(self.grease);
+        #[cfg(not(target_os = "android"))]
         unsafe {
             SSL_CTX_set_grease_sigalgs_enabled(
                 builder.as_ptr().cast(),
                 c_int::from(self.grease_sigalgs),
             )
         };
+        #[cfg(target_os = "android")]
+        if self.grease_sigalgs {
+            return Err(AetherError::Tls(
+                "GREASE signature algorithms are unavailable in Android BoringSSL".into(),
+            ));
+        }
         builder.set_permute_extensions(self.permute_extensions);
         set_groups(builder, &self.groups)?;
         builder.set_alpn_protos(alpn).map_err(tls)?;
