@@ -1,0 +1,8 @@
+{
+  "name": "Dev.Cop VPN",
+  "description": "Dev.Cop VPN client based on MASQUE protocol with Warpscout scanner",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
