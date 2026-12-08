@@ -22,6 +22,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
@@ -29,6 +30,8 @@ import javax.net.ssl.X509TrustManager
 object DerCertGenerator {
 
     private const val CLIENT_ALIAS = "masque-client"
+    private const val CERT_MIN_REMAINING_VALIDITY_MS = 24L * 3_600_000L
+    private val certCacheBySpki = ConcurrentHashMap<String, X509Certificate>()
 
     fun generateEcP256KeyPair(): KeyPair {
         val generator = KeyPairGenerator.getInstance("EC")
@@ -120,6 +123,58 @@ object DerCertGenerator {
 
         val factory = CertificateFactory.getInstance("X.509")
         return factory.generateCertificate(ByteArrayInputStream(fullCertDer)) as X509Certificate
+    }
+
+    fun encodeCertificateBase64(certificate: X509Certificate): String =
+        java.util.Base64.getEncoder().encodeToString(certificate.encoded)
+
+    fun decodeCertificate(derBase64: String): X509Certificate {
+        val bytes = java.util.Base64.getDecoder().decode(derBase64)
+        val factory = CertificateFactory.getInstance("X.509")
+        return factory.generateCertificate(ByteArrayInputStream(bytes)) as X509Certificate
+    }
+
+    fun isCertificateReusable(
+        certificate: X509Certificate,
+        expectedPublicKey: PublicKey,
+        minRemainingValidityMs: Long = CERT_MIN_REMAINING_VALIDITY_MS
+    ): Boolean {
+        if (!certificate.publicKey.encoded.contentEquals(expectedPublicKey.encoded)) {
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val notBefore = certificate.notBefore?.time ?: return false
+        val notAfter = certificate.notAfter?.time ?: return false
+        return notBefore <= now && (notAfter - now) >= minRemainingValidityMs
+    }
+
+    /**
+     * Resolves a valid cached X.509 client certificate from RAM or persisted Base64 DER,
+     * generating a fresh self-signed cert only when missing, mismatched, or near expiry.
+     * Returns (certificate, newlyEncodedDerBase64OrNullToPersist).
+     */
+    fun resolveOrCreateClientCertificate(
+        keyPair: KeyPair,
+        persistedDerBase64: String = ""
+    ): Pair<X509Certificate, String?> {
+        val spkiKey = encodePublicKeyBase64(keyPair.public)
+        val inMemory = certCacheBySpki[spkiKey]
+        if (inMemory != null && isCertificateReusable(inMemory, keyPair.public)) {
+            val encodedIfMissing = if (persistedDerBase64.isBlank()) encodeCertificateBase64(inMemory) else null
+            return inMemory to encodedIfMissing
+        }
+
+        if (persistedDerBase64.isNotBlank()) {
+            val decoded = runCatching { decodeCertificate(persistedDerBase64) }.getOrNull()
+            if (decoded != null && isCertificateReusable(decoded, keyPair.public)) {
+                certCacheBySpki[spkiKey] = decoded
+                return decoded to null
+            }
+        }
+
+        val generated = generateSelfSignedX509(keyPair)
+        certCacheBySpki[spkiKey] = generated
+        return generated to encodeCertificateBase64(generated)
     }
 
     fun createClientKeyManager(

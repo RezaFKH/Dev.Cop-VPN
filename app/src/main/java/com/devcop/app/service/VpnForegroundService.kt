@@ -7,6 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -40,6 +44,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.KeyPair
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 class VpnForegroundService : VpnService() {
@@ -47,6 +52,7 @@ class VpnForegroundService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var connectJob: Job? = null
     private var pingJob: Job? = null
+    private var handoffJob: Job? = null
 
     @Volatile
     private var activeTunnel: MasqueTunnel? = null
@@ -56,6 +62,20 @@ class VpnForegroundService : VpnService() {
 
     private var tunReaderThread: Thread? = null
     private val isTearingDown = AtomicBoolean(false)
+    private val sessionGeneration = AtomicLong(0L)
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val underlyingLock = Any()
+    private val trackedNetworks = LinkedHashMap<Long, Pair<Network, NetworkCapabilities?>>()
+
+    @Volatile
+    private var activePhysicalNetworkHandle: Long? = null
+
+    @Volatile
+    private var sessionEndpointOverride: String? = null
+
+    @Volatile
+    private var sessionProtocolOverride: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -78,8 +98,14 @@ class VpnForegroundService : VpnService() {
     }
 
     private fun startTunnelSession(endpointOverride: String?, protocolOverride: String?) {
+        val myGeneration = sessionGeneration.incrementAndGet()
+        sessionEndpointOverride = endpointOverride
+        sessionProtocolOverride = protocolOverride
+
+        isTearingDown.set(true)
         connectJob?.cancel()
         pingJob?.cancel()
+        handoffJob?.cancel()
         cleanupTunnelResources()
         isTearingDown.set(false)
 
@@ -115,7 +141,14 @@ class VpnForegroundService : VpnService() {
                 val privateKey = DerCertGenerator.decodePrivateKey(account.privateKeyPkcs8Base64)
                 val publicKey = DerCertGenerator.decodePublicKey(account.publicKeySpkiBase64)
                 val keyPair = KeyPair(publicKey, privateKey)
-                val clientCert = DerCertGenerator.generateSelfSignedX509(keyPair)
+                val (clientCert, updatedCertBase64) = DerCertGenerator.resolveOrCreateClientCertificate(
+                    keyPair,
+                    account.clientCertDerBase64
+                )
+                if (updatedCertBase64 != null) {
+                    account = account.copy(clientCertDerBase64 = updatedCertBase64)
+                    storage.saveAccount(account)
+                }
                 val peerPubKey = runCatching {
                     DerCertGenerator.parsePemPublicKey(account.peerPublicKeyPem)
                 }.getOrNull()
@@ -123,14 +156,14 @@ class VpnForegroundService : VpnService() {
                 val tunOutRef = java.util.concurrent.atomic.AtomicReference<FileOutputStream?>(null)
                 val tunWriteLock = Any()
 
-                val onPacketFromTunnel: (ByteArray) -> Unit = { packet ->
+                val onPacketFromTunnel: (ByteArray, Int, Int) -> Unit = { packet, offset, length ->
                     val out = tunOutRef.get()
-                    if (out != null && isValidIpPacket(packet)) {
+                    if (out != null && isValidIpPacket(packet, offset, length)) {
                         try {
                             synchronized(tunWriteLock) {
-                                out.write(packet)
+                                out.write(packet, offset, length)
                             }
-                            VpnStateHolder.addRxBytes(packet.size.toLong())
+                            VpnStateHolder.addRxBytes(length.toLong())
                         } catch (_: Throwable) {
                             // TUN closing
                         }
@@ -138,7 +171,7 @@ class VpnForegroundService : VpnService() {
                 }
 
                 val onTunnelDisconnected: (Throwable?) -> Unit = { err ->
-                    if (!isTearingDown.get()) {
+                    if (!isTearingDown.get() && sessionGeneration.get() == myGeneration) {
                         Log.w(TAG, "MASQUE tunnel disconnected: ${err?.message}")
                         if (err != null) {
                             VpnStateHolder.setError(err.message ?: "Tunnel disconnected")
@@ -169,6 +202,7 @@ class VpnForegroundService : VpnService() {
                     ?: throw IOException("Failed to establish Android TUN interface")
                 tunInterface = pfd
                 tunOutRef.set(FileOutputStream(pfd.fileDescriptor))
+                startUnderlyingNetworkMonitoring()
 
                 val formattedEndpoint = parsedEndpoint.toString()
                 val initialPing = tunnel.measurePingMs() ?: 0
@@ -228,7 +262,7 @@ class VpnForegroundService : VpnService() {
         clientCert: java.security.cert.X509Certificate,
         privateKey: java.security.PrivateKey,
         peerPubKey: java.security.PublicKey?,
-        onPacketReceived: (ByteArray) -> Unit,
+        onPacketReceived: (ByteArray, Int, Int) -> Unit,
         onDisconnected: (Throwable?) -> Unit,
         scannedEndpointProtocol: String? = null
     ): MasqueTunnel {
@@ -343,6 +377,9 @@ class VpnForegroundService : VpnService() {
         return Builder().apply {
             setSession("Dev.Cop VPN")
             setMtu(settings.mtu)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setMetered(false)
+            }
             addAddress(account.ipv4.ifBlank { "172.16.0.2" }, 32)
             addRoute("0.0.0.0", 0)
             addDnsServer("1.1.1.1")
@@ -351,10 +388,136 @@ class VpnForegroundService : VpnService() {
         }
     }
 
-    private fun isValidIpPacket(packet: ByteArray): Boolean {
-        if (packet.isEmpty()) return false
-        val version = (packet[0].toInt() ushr 4) and 0x0F
-        return (version == 4 && packet.size >= 20) || (version == 6 && packet.size >= 40)
+    private fun startUnderlyingNetworkMonitoring() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        stopUnderlyingNetworkMonitoring(cm)
+
+        val initialOrdered = synchronized(underlyingLock) {
+            trackedNetworks.clear()
+            @Suppress("DEPRECATION")
+            for (net in cm.allNetworks) {
+                val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                ) {
+                    trackedNetworks[net.networkHandle] = net to caps
+                }
+            }
+            val ordered = selectOrderedUnderlyingNetworksLocked()
+            activePhysicalNetworkHandle = ordered.firstOrNull()?.networkHandle
+            ordered
+        }
+        if (initialOrdered.isNotEmpty()) {
+            runCatching { setUnderlyingNetworks(initialOrdered.toTypedArray()) }
+        }
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                if (caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return
+                val ordered = synchronized(underlyingLock) {
+                    trackedNetworks[network.networkHandle] = network to caps
+                    selectOrderedUnderlyingNetworksLocked()
+                }
+                handleUnderlyingNetworksUpdated(ordered)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (!networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return
+                val ordered = synchronized(underlyingLock) {
+                    trackedNetworks[network.networkHandle] = network to networkCapabilities
+                    selectOrderedUnderlyingNetworksLocked()
+                }
+                handleUnderlyingNetworksUpdated(ordered)
+            }
+
+            override fun onLost(network: Network) {
+                val ordered = synchronized(underlyingLock) {
+                    trackedNetworks.remove(network.networkHandle)
+                    selectOrderedUnderlyingNetworksLocked()
+                }
+                handleUnderlyingNetworksUpdated(ordered)
+            }
+        }
+
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        }
+    }
+
+    private fun stopUnderlyingNetworkMonitoring(
+        cm: ConnectivityManager? = getSystemService(ConnectivityManager::class.java)
+    ) {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching { cm?.unregisterNetworkCallback(cb) }
+        synchronized(underlyingLock) {
+            trackedNetworks.clear()
+        }
+        activePhysicalNetworkHandle = null
+    }
+
+    private fun selectOrderedUnderlyingNetworksLocked(): List<Network> {
+        return trackedNetworks.values
+            .sortedByDescending { (_, caps) -> scoreNetworkCapabilities(caps) }
+            .map { (net, _) -> net }
+    }
+
+    private fun scoreNetworkCapabilities(caps: NetworkCapabilities?): Int {
+        if (caps == null) return 0
+        var score = 0
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) score += 100
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) score += 30
+        else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) score += 20
+        else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) score += 10
+        return score
+    }
+
+    private fun handleUnderlyingNetworksUpdated(ordered: List<Network>) {
+        if (isTearingDown.get() || tunInterface == null) return
+        runCatching {
+            setUnderlyingNetworks(if (ordered.isNotEmpty()) ordered.toTypedArray() else emptyArray())
+        }
+
+        val newPrimaryHandle = ordered.firstOrNull()?.networkHandle ?: return
+        val currentHandle = activePhysicalNetworkHandle
+        if (currentHandle == null) {
+            activePhysicalNetworkHandle = newPrimaryHandle
+            return
+        }
+        if (newPrimaryHandle == currentHandle || activeTunnel == null) return
+
+        handoffJob?.cancel()
+        handoffJob = serviceScope.launch {
+            delay(HANDOFF_DEBOUNCE_MS)
+            if (isTearingDown.get()) return@launch
+            val latestPrimary = synchronized(underlyingLock) {
+                selectOrderedUnderlyingNetworksLocked().firstOrNull()?.networkHandle
+            } ?: return@launch
+            if (latestPrimary == activePhysicalNetworkHandle) return@launch
+            val tunnel = activeTunnel ?: return@launch
+
+            Log.i(TAG, "Network changed ($activePhysicalNetworkHandle -> $latestPrimary), migrating tunnel")
+            val migrated = runCatching { tunnel.migrateNetwork() }.getOrDefault(false)
+            if (migrated && !isTearingDown.get()) {
+                activePhysicalNetworkHandle = latestPrimary
+                Log.i(TAG, "QUIC connection migration succeeded")
+            } else if (!isTearingDown.get()) {
+                Log.i(TAG, "Reconnecting ${tunnel.protocolName} on new underlying network")
+                startTunnelSession(sessionEndpointOverride, sessionProtocolOverride)
+            }
+        }
+    }
+
+    private fun isValidIpPacket(packet: ByteArray, offset: Int, length: Int): Boolean {
+        if (offset < 0 || length <= 0 || offset + length > packet.size) return false
+        val version = (packet[offset].toInt() ushr 4) and 0x0F
+        return (version == 4 && length >= 20) || (version == 6 && length >= 40)
     }
 
     private fun parseEndpoint(endpoint: String): AetherEndpoint {
@@ -367,6 +530,7 @@ class VpnForegroundService : VpnService() {
         if (!isTearingDown.compareAndSet(false, true)) return
         connectJob?.cancel()
         pingJob?.cancel()
+        handoffJob?.cancel()
         cleanupTunnelResources()
         if (!keepError) {
             VpnStateHolder.setDisconnected()
@@ -376,6 +540,7 @@ class VpnForegroundService : VpnService() {
     }
 
     private fun cleanupTunnelResources() {
+        stopUnderlyingNetworkMonitoring()
         runCatching { activeTunnel?.close() }
         activeTunnel = null
         runCatching { tunInterface?.close() }
@@ -459,6 +624,7 @@ class VpnForegroundService : VpnService() {
         isTearingDown.set(true)
         connectJob?.cancel()
         pingJob?.cancel()
+        handoffJob?.cancel()
         cleanupTunnelResources()
         serviceScope.cancel()
         super.onDestroy()
@@ -472,6 +638,7 @@ class VpnForegroundService : VpnService() {
         private const val METRICS_INTERVAL_MS = 1_000L
         private const val PING_INTERVAL_MS = 20_000L
         private const val SCREEN_OFF_POLL_MS = 5_000L
+        private const val HANDOFF_DEBOUNCE_MS = 350L
 
         const val ACTION_CONNECT = "com.devcop.app.action.CONNECT"
         const val ACTION_DISCONNECT = "com.devcop.app.action.DISCONNECT"

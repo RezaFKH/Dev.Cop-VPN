@@ -14,7 +14,8 @@ data class MasqueAccount(
     val ipv4: String,
     val ipv6: String,
     val endpoint: String,
-    val createdAt: String
+    val createdAt: String,
+    val clientCertDerBase64: String = ""
 )
 
 @Serializable

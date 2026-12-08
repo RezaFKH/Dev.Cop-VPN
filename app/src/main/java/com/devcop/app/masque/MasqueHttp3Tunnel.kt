@@ -63,7 +63,7 @@ class MasqueHttp3Tunnel(
     private var datagramPrefix: ByteArray = ByteArray(0)
 
     override suspend fun connect(
-        onPacketReceived: (ByteArray) -> Unit,
+        onPacketReceived: (packet: ByteArray, offset: Int, length: Int) -> Unit,
         onDisconnected: (Throwable?) -> Unit
     ) {
         val serverSettingsReady = CompletableDeferred<Unit>()
@@ -128,7 +128,7 @@ class MasqueHttp3Tunnel(
                     if (ctxId.value != 0L) return@setDatagramHandler
                     val hdrLen = qsid.bytesRead + ctxId.bytesRead
                     if (hdrLen < datagram.size) {
-                        onPacketReceived(datagram.copyOfRange(hdrLen, datagram.size))
+                        onPacketReceived(datagram, hdrLen, datagram.size - hdrLen)
                     }
                 }, dgExecutor)
 
@@ -321,6 +321,12 @@ class MasqueHttp3Tunnel(
         val stats = quicConnection?.stats ?: return null
         val rtt = stats.latestRtt().takeIf { it > 0 } ?: stats.smoothedRtt()
         return rtt.takeIf { it > 0 }
+    }
+
+    override suspend fun migrateNetwork(): Boolean = withContext(Dispatchers.IO) {
+        if (closed.get()) return@withContext false
+        val conn = quicConnection ?: return@withContext false
+        runCatching { conn.migrate(Duration.ofSeconds(4)) }.getOrDefault(false)
     }
 
     override fun close() {

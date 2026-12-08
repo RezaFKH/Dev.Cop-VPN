@@ -51,8 +51,8 @@ fun SettingsScreen(
     var themeMode by remember(settings.themeMode) { mutableStateOf(settings.themeMode) }
     var accentColor by remember(settings.accentColor) { mutableStateOf(settings.accentColor) }
     var language by remember(settings.language) { mutableStateOf(settings.language) }
-    var sniInput by remember(settings.masqueSni) { mutableStateOf(settings.masqueSni) }
-    var sniError by remember(settings.masqueSni) { mutableStateOf(false) }
+    var sniInput by remember { mutableStateOf(settings.masqueSni) }
+    var sniError by remember { mutableStateOf(false) }
 
     var appearanceExpanded by remember { mutableStateOf(true) }
     var scannerConfigExpanded by remember { mutableStateOf(false) }
@@ -499,12 +499,17 @@ fun SettingsScreen(
                                     value = sniInput,
                                     onValueChange = { next ->
                                         sniInput = next
-                                        val validated = MasqueTlsConfig.masqueSniOf(next)
-                                        if (validated.isSuccess) {
+                                        if (next.isBlank()) {
                                             sniError = false
-                                            onUpdateSettings(settings.copy(masqueSni = validated.getOrThrow()))
+                                            onUpdateSettings(settings.copy(masqueSni = MasqueTlsConfig.DEFAULT_MASQUE_SNI))
                                         } else {
-                                            sniError = true
+                                            val validated = MasqueTlsConfig.masqueSniOf(next)
+                                            if (validated.isSuccess) {
+                                                sniError = false
+                                                onUpdateSettings(settings.copy(masqueSni = validated.getOrThrow()))
+                                            } else {
+                                                sniError = true
+                                            }
                                         }
                                     },
                                     label = { Text(strings.masqueSniLabel) },

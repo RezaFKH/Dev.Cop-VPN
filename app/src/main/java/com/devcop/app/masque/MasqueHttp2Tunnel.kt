@@ -18,6 +18,7 @@ import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -40,13 +41,18 @@ class MasqueHttp2Tunnel(
 
     override val protocolName: String = "HTTP/2 MASQUE"
 
+    private class TxSlot(
+        var data: ByteArray = ByteArray(2048),
+        var length: Int = 0
+    )
+
     private var rawSocket: Socket? = null
     private var sslSocket: SSLSocket? = null
     private var output: OutputStream? = null
     private val writeLock = Any()
     private val closed = AtomicBoolean(false)
-    private var txPacketScratch = ByteArray(2048)
-    private val txHeaderScratch = ByteArray(20)
+    private val txQueue = ArrayBlockingQueue<TxSlot>(TX_QUEUE_CAPACITY)
+    private val freeSlots = ArrayBlockingQueue<TxSlot>(TX_QUEUE_CAPACITY)
 
     @Volatile
     private var pendingPingSentNanos: Long = 0L
@@ -55,9 +61,10 @@ class MasqueHttp2Tunnel(
     private var pendingPingDeferred: CompletableDeferred<Int>? = null
 
     private var readerThread: Thread? = null
+    private var writerThread: Thread? = null
 
     override suspend fun connect(
-        onPacketReceived: (ByteArray) -> Unit,
+        onPacketReceived: (packet: ByteArray, offset: Int, length: Int) -> Unit,
         onDisconnected: (Throwable?) -> Unit
     ) {
         val connectReady = CompletableDeferred<Unit>()
@@ -115,6 +122,9 @@ class MasqueHttp2Tunnel(
                 out.flush()
             }
 
+            writerThread = thread(start = true, isDaemon = true, name = "masque-h2-writer") {
+                writeLoop(out)
+            }
             readerThread = thread(start = true, isDaemon = true, name = "masque-h2-reader") {
                 readLoop(input, out, connectReady, onPacketReceived, onDisconnected)
             }
@@ -131,7 +141,7 @@ class MasqueHttp2Tunnel(
         input: DataInputStream,
         out: OutputStream,
         connectReady: CompletableDeferred<Unit>,
-        onPacketReceived: (ByteArray) -> Unit,
+        onPacketReceived: (ByteArray, Int, Int) -> Unit,
         onDisconnected: (Throwable?) -> Unit
     ) {
         val headerBuf = ByteArray(9)
@@ -181,8 +191,12 @@ class MasqueHttp2Tunnel(
 
                             if (cType.value == 0L && cLen.value > 0L) {
                                 val pktLen = cLen.value.toInt()
-                                HpackSupport.stripDatagramContextSlice(capsuleBuf, offset + hdrSize, pktLen)
-                                    ?.let(onPacketReceived)
+                                HpackSupport.dispatchDatagramContextSlice(
+                                    capsuleBuf,
+                                    offset + hdrSize,
+                                    pktLen,
+                                    onPacketReceived
+                                )
                             }
                             offset += totalCapsuleSize
                         }
@@ -291,36 +305,77 @@ class MasqueHttp2Tunnel(
         }
     }
 
-    override fun sendPacket(packet: ByteArray, length: Int) {
-        if (closed.get() || length <= 0 || length > packet.size) return
-        val out = output ?: return
-
-        synchronized(writeLock) {
-            if (closed.get()) return
-            if (txPacketScratch.size < length) {
-                txPacketScratch = ByteArray(length)
+    private fun writeLoop(out: OutputStream) {
+        try {
+            while (!closed.get()) {
+                val first = try {
+                    txQueue.take()
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (closed.get()) break
+                var batchCount = 0
+                var batchBytes = 0
+                synchronized(writeLock) {
+                    var current: TxSlot? = first
+                    while (current != null && !closed.get()) {
+                        out.write(current.data, 0, current.length)
+                        batchBytes += current.length
+                        batchCount++
+                        current.length = 0
+                        freeSlots.offer(current)
+                        current = if (batchCount < MAX_FLUSH_BATCH_PACKETS && batchBytes < MAX_FLUSH_BATCH_BYTES) {
+                            txQueue.poll()
+                        } else {
+                            null
+                        }
+                    }
+                    if (!closed.get()) {
+                        out.flush()
+                    }
+                }
             }
-            System.arraycopy(packet, 0, txPacketScratch, 0, length)
-            if (!IpPacketValidator.prepareOutgoingPacket(txPacketScratch, 0, length)) return
+        } catch (_: Throwable) {
+            // Socket closed or closing; readerLoop reports disconnection
+        } finally {
+            txQueue.clear()
+        }
+    }
 
-            val lenVarintSize = QuicVarint.bytesNeeded(length.toLong())
-            val framePayloadLen = 1 + lenVarintSize + length
+    override fun sendPacket(packet: ByteArray, length: Int) {
+        if (closed.get() || length <= 0 || length > packet.size || output == null) return
 
-            txHeaderScratch[0] = ((framePayloadLen ushr 16) and 0xFF).toByte()
-            txHeaderScratch[1] = ((framePayloadLen ushr 8) and 0xFF).toByte()
-            txHeaderScratch[2] = (framePayloadLen and 0xFF).toByte()
-            txHeaderScratch[3] = FRAME_DATA.toByte()
-            txHeaderScratch[4] = 0
-            txHeaderScratch[5] = 0
-            txHeaderScratch[6] = 0
-            txHeaderScratch[7] = 0
-            txHeaderScratch[8] = 1
-            txHeaderScratch[9] = 0 // Capsule type 0x00 (DATAGRAM)
-            QuicVarint.encodeInto(length.toLong(), txHeaderScratch, 10)
+        val lenVarintSize = QuicVarint.bytesNeeded(length.toLong())
+        val frameHdrLen = 10 + lenVarintSize
+        val totalNeeded = frameHdrLen + length
 
-            out.write(txHeaderScratch, 0, 10 + lenVarintSize)
-            out.write(txPacketScratch, 0, length)
-            out.flush()
+        val slot = freeSlots.poll() ?: TxSlot(ByteArray(maxOf(2048, totalNeeded)))
+        if (slot.data.size < totalNeeded) {
+            slot.data = ByteArray(totalNeeded)
+        }
+        val buf = slot.data
+        System.arraycopy(packet, 0, buf, frameHdrLen, length)
+        if (!IpPacketValidator.prepareOutgoingPacket(buf, frameHdrLen, length)) {
+            freeSlots.offer(slot)
+            return
+        }
+
+        val framePayloadLen = 1 + lenVarintSize + length
+        buf[0] = ((framePayloadLen ushr 16) and 0xFF).toByte()
+        buf[1] = ((framePayloadLen ushr 8) and 0xFF).toByte()
+        buf[2] = (framePayloadLen and 0xFF).toByte()
+        buf[3] = FRAME_DATA.toByte()
+        buf[4] = 0
+        buf[5] = 0
+        buf[6] = 0
+        buf[7] = 0
+        buf[8] = 1
+        buf[9] = 0 // Capsule type 0x00 (DATAGRAM)
+        QuicVarint.encodeInto(length.toLong(), buf, 10)
+        slot.length = totalNeeded
+
+        if (!txQueue.offer(slot)) {
+            freeSlots.offer(slot)
         }
     }
 
@@ -350,6 +405,8 @@ class MasqueHttp2Tunnel(
     }
 
     private fun closeSockets() {
+        runCatching { writerThread?.interrupt() }
+        txQueue.clear()
         runCatching { sslSocket?.close() }
         runCatching { rawSocket?.close() }
     }
@@ -429,6 +486,9 @@ class MasqueHttp2Tunnel(
         private val H2_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
 
         private const val IO_BUFFER_SIZE = 32 * 1024
+        private const val TX_QUEUE_CAPACITY = 256
+        private const val MAX_FLUSH_BATCH_PACKETS = 16
+        private const val MAX_FLUSH_BATCH_BYTES = 24 * 1024
         private const val FRAME_DATA = 0x0
         private const val FRAME_HEADERS = 0x1
         private const val FRAME_RST_STREAM = 0x3

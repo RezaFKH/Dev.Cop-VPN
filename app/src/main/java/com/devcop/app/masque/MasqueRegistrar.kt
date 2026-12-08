@@ -165,6 +165,7 @@ object MasqueRegistrar {
                 }
 
                 val dateLabel = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+                val (_, initialCertBase64) = DerCertGenerator.resolveOrCreateClientCertificate(keyPair)
 
                 MasqueAccount(
                     deviceId = postResp.id,
@@ -175,7 +176,8 @@ object MasqueRegistrar {
                     ipv4 = cleanV4,
                     ipv6 = cleanV6,
                     endpoint = defaultEndpoint?.let { AetherEndpoint.parse(it)?.toString() } ?: apiEndpoint,
-                    createdAt = dateLabel
+                    createdAt = dateLabel,
+                    clientCertDerBase64 = initialCertBase64.orEmpty()
                 )
             }
         }

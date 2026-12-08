@@ -86,7 +86,7 @@ fun EndpointScannerScreen(
         scanMode = activeScanMode.type,
         ip = activeIpScan.type,
         transport = scanTransport,
-        sni = masqueSni,
+        sni = validatedSni.getOrDefault(MasqueTlsConfig.DEFAULT_MASQUE_SNI),
         peer = preferredPeer.orEmpty()
     )
 

@@ -102,5 +102,40 @@ class MasqueProtocolTest {
         assertNotNull(extracted)
         assertEquals(pkt.size, extracted!!.size)
         assertEquals(63, extracted[8].toInt() and 0xFF)
+
+        // Zero-copy dispatch should pass original buffer reference and inner offset/length
+        var dispatchedRef: ByteArray? = null
+        var dispatchedOffset = -1
+        var dispatchedLen = -1
+        val dispatched = HpackSupport.dispatchDatagramContextSlice(framed, 1, 1 + pkt.size) { buf, off, len ->
+            dispatchedRef = buf
+            dispatchedOffset = off
+            dispatchedLen = len
+        }
+        assertTrue(dispatched)
+        assertTrue(dispatchedRef === framed)
+        assertEquals(prefix.size, dispatchedOffset)
+        assertEquals(pkt.size, dispatchedLen)
+    }
+
+    @Test
+    fun clientCertificateCacheReusesValidCertAndDetectsKeyMismatch() {
+        val kp1 = DerCertGenerator.generateEcP256KeyPair()
+        val kp2 = DerCertGenerator.generateEcP256KeyPair()
+
+        val (firstCert, encodedFirst) = DerCertGenerator.resolveOrCreateClientCertificate(kp1)
+        assertNotNull(encodedFirst)
+        assertTrue(DerCertGenerator.isCertificateReusable(firstCert, kp1.public))
+        assertFalse(DerCertGenerator.isCertificateReusable(firstCert, kp2.public))
+
+        // Second lookup with persisted Base64 should reuse without regenerating
+        val (reusedCert, newEncoded) = DerCertGenerator.resolveOrCreateClientCertificate(kp1, encodedFirst!!)
+        assertEquals(encodedFirst, DerCertGenerator.encodeCertificateBase64(reusedCert))
+        assertEquals(null, newEncoded)
+
+        // Persisted cert for kp1 must be rejected for kp2
+        val (kp2Cert, encodedKp2) = DerCertGenerator.resolveOrCreateClientCertificate(kp2, encodedFirst)
+        assertNotNull(encodedKp2)
+        assertArrayEquals(kp2.public.encoded, kp2Cert.publicKey.encoded)
     }
 }

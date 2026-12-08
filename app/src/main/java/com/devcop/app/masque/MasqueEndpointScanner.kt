@@ -244,6 +244,9 @@ object MasqueEndpointScanner {
         val peerPublicKey: PublicKey?
     )
 
+    @Volatile
+    private var cachedEphemeralKeyPair: KeyPair? = null
+
     private fun resolveProbeIdentity(account: MasqueAccount?): ProbeIdentity {
         if (account != null &&
             account.privateKeyPkcs8Base64.isNotBlank() &&
@@ -252,7 +255,10 @@ object MasqueEndpointScanner {
             val loaded = runCatching {
                 val priv = DerCertGenerator.decodePrivateKey(account.privateKeyPkcs8Base64)
                 val pub = DerCertGenerator.decodePublicKey(account.publicKeySpkiBase64)
-                val cert = DerCertGenerator.generateSelfSignedX509(KeyPair(pub, priv))
+                val (cert, _) = DerCertGenerator.resolveOrCreateClientCertificate(
+                    KeyPair(pub, priv),
+                    account.clientCertDerBase64
+                )
                 val peerPub = runCatching {
                     account.peerPublicKeyPem.takeIf { it.isNotBlank() }?.let(DerCertGenerator::parsePemPublicKey)
                 }.getOrNull()
@@ -261,8 +267,12 @@ object MasqueEndpointScanner {
             if (loaded != null) return loaded
         }
 
-        val kp = DerCertGenerator.generateEcP256KeyPair()
-        val cert = DerCertGenerator.generateSelfSignedX509(kp)
+        val kp = cachedEphemeralKeyPair ?: synchronized(this) {
+            cachedEphemeralKeyPair ?: DerCertGenerator.generateEcP256KeyPair().also {
+                cachedEphemeralKeyPair = it
+            }
+        }
+        val (cert, _) = DerCertGenerator.resolveOrCreateClientCertificate(kp)
         return ProbeIdentity(cert, kp.private, null)
     }
 
@@ -352,7 +362,9 @@ object MasqueEndpointScanner {
                 }
                 try {
                     tunnel.connect(
-                        onPacketReceived = { pkt -> packetChannel.trySend(pkt) },
+                        onPacketReceived = { pkt, off, len ->
+                            packetChannel.trySend(pkt.copyOfRange(off, off + len))
+                        },
                         onDisconnected = { packetChannel.close() }
                     )
 

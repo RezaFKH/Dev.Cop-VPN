@@ -64,20 +64,35 @@ object HpackSupport {
         stripDatagramContextSlice(payload, 0, payload.size)
 
     fun stripDatagramContextSlice(buf: ByteArray, offset: Int, length: Int): ByteArray? {
-        if (length <= 0 || offset < 0 || offset + length > buf.size) return null
+        var result: ByteArray? = null
+        dispatchDatagramContextSlice(buf, offset, length) { src, pktOffset, pktLen ->
+            result = if (pktOffset == 0 && pktLen == src.size) src else src.copyOfRange(pktOffset, pktOffset + pktLen)
+        }
+        return result
+    }
+
+    inline fun dispatchDatagramContextSlice(
+        buf: ByteArray,
+        offset: Int,
+        length: Int,
+        onPacket: (packet: ByteArray, pktOffset: Int, pktLength: Int) -> Unit
+    ): Boolean {
+        if (length <= 0 || offset < 0 || offset + length > buf.size) return false
         val limit = offset + length
         val ctx = QuicVarint.parse(buf, offset, limit)
         if (ctx != null && ctx.value == 0L && ctx.bytesRead < length) {
             val innerOffset = offset + ctx.bytesRead
             val innerLen = length - ctx.bytesRead
             if (looksLikeIpPacket(buf, innerOffset, innerLen)) {
-                return buf.copyOfRange(innerOffset, limit)
+                onPacket(buf, innerOffset, innerLen)
+                return true
             }
         }
         if (looksLikeIpPacket(buf, offset, length)) {
-            return if (offset == 0 && length == buf.size) buf else buf.copyOfRange(offset, limit)
+            onPacket(buf, offset, length)
+            return true
         }
-        return null
+        return false
     }
 
     fun looksLikeIpPacket(data: ByteArray, offset: Int = 0, len: Int = data.size - offset): Boolean {
