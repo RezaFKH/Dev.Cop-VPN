@@ -76,6 +76,11 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), "")
 
+    val activeEndpointUsed: StateFlow<String> = VpnStateHolder.runtime
+        .map { it.activeEndpoint }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), "")
+
     private val _connectionTime = MutableStateFlow("00:00:00")
     val connectionTime: StateFlow<String> = _connectionTime.asStateFlow()
 
@@ -158,7 +163,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                             val hrs = elapsedSec / 3600L
                             val mins = (elapsedSec % 3600L) / 60L
                             val secs = elapsedSec % 60L
-                            return String.format("%02d:%02d:%02d", hrs, mins, secs)
+                            return String.format(java.util.Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
                         }
                         _connectionTime.value = formatElapsed()
                         if (!uiVisible) return@collectLatest
@@ -189,7 +194,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private fun MasqueAccount.toMasqueKey(): MasqueKey = MasqueKey(
         id = deviceId,
         publicKey = publicKeySpkiBase64,
-        privateKey = "ECDSA P-256 (PKCS#8 • ${privateKeyPkcs8Base64.take(12)}...)",
+        privateKey = "",
         endpoint = endpoint,
         createdAt = createdAt,
         ipv4 = ipv4,
@@ -207,7 +212,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopVpnConnection() {
-        VpnForegroundService.stopDisconnect(getApplication())
+        if (!VpnForegroundService.stopDisconnect(getApplication())) {
+            VpnStateHolder.setDisconnected()
+        }
     }
 
     fun setStatusError(message: String) {

@@ -147,8 +147,12 @@ object MasqueRegistrar {
                 val patchResp = json.decodeFromString<RegResponse>(patchRespText)
                 val firstPeer = patchResp.config?.peers?.firstOrNull()
                 val peerPem = firstPeer?.publicKey.orEmpty()
-                val apiV4Host = firstPeer?.endpoint?.v4?.substringBefore(':').orEmpty()
-                val apiV6Host = firstPeer?.endpoint?.v6?.substringBeforeLast(':')?.removeSurrounding("[", "]").orEmpty()
+                val rawV4Endpoint = firstPeer?.endpoint?.v4.orEmpty()
+                val rawV6Endpoint = firstPeer?.endpoint?.v6.orEmpty()
+                val apiV4Host = AetherEndpoint.parse(rawV4Endpoint)?.host
+                    ?: rawV4Endpoint.substringBefore(':').trim()
+                val apiV6Host = AetherEndpoint.parse(rawV6Endpoint)?.host
+                    ?: rawV6Endpoint.trim().removeSurrounding("[", "]")
                 val apiPort = firstPeer?.endpoint?.ports?.firstOrNull() ?: 443
                 val apiEndpoint = AetherEndpoint.of(apiV4Host, apiPort.toString())?.toString()
                     ?: AetherEndpoint.of(apiV6Host, apiPort.toString())?.toString()

@@ -35,11 +35,14 @@ class MasqueStorage(private val context: Context) {
         return runCatching {
             if (!settingsFile.exists()) return VpnSettings()
             val loaded = json.decodeFromString<VpnSettings>(settingsFile.readText())
-            if (loaded.protocolVersion == "HTTP/3 & HTTP/2 MASQUE") {
-                loaded.copy(protocolVersion = "HTTP/3 & HTTP/2")
-            } else {
-                loaded
-            }
+            loaded.copy(
+                protocolVersion = if (loaded.protocolVersion == "HTTP/3 & HTTP/2 MASQUE") {
+                    "HTTP/3 & HTTP/2"
+                } else {
+                    loaded.protocolVersion
+                },
+                masqueSni = loaded.masqueSni.ifBlank { com.devcop.app.masque.MasqueTlsConfig.DEFAULT_MASQUE_SNI }
+            )
         }.getOrElse { VpnSettings() }
     }
 

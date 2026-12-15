@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -41,6 +43,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
@@ -52,6 +57,7 @@ import kotlin.concurrent.thread
 class VpnForegroundService : VpnService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleMutex = Mutex()
     private var connectJob: Job? = null
     private var pingJob: Job? = null
     private var handoffJob: Job? = null
@@ -82,6 +88,12 @@ class VpnForegroundService : VpnService() {
     @Volatile
     private var sessionProtocolOverride: String? = null
 
+    private val notificationLargeIcon: Bitmap? by lazy {
+        runCatching {
+            BitmapFactory.decodeResource(resources, R.drawable.ic_launcher_foreground_asset)
+        }.getOrNull()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
@@ -93,10 +105,11 @@ class VpnForegroundService : VpnService() {
                 val protocolOverride = intent.getStringExtra(EXTRA_PROTOCOL)
                 startForegroundWithNotification(getString(R.string.app_name), "Connecting via MASQUE...")
                 startTunnelSession(endpointOverride, protocolOverride)
-                return START_STICKY
+                return START_NOT_STICKY
             }
             else -> {
-                stopSelf()
+                startForegroundWithNotification(getString(R.string.app_name), "Disconnecting...")
+                disconnectAndStop()
                 return START_NOT_STICKY
             }
         }
@@ -108,13 +121,29 @@ class VpnForegroundService : VpnService() {
         sessionProtocolOverride = protocolOverride
 
         isTearingDown.set(true)
-        connectJob?.cancel()
-        pingJob?.cancel()
-        handoffJob?.cancel()
-        cleanupTunnelResources()
-        isTearingDown.set(false)
+        val prevConnect = connectJob
+        val prevPing = pingJob
+        val prevHandoff = handoffJob
+        pingJob = null
+        handoffJob = null
 
         connectJob = serviceScope.launch {
+            prevHandoff?.cancel()
+            prevPing?.cancel()
+            prevConnect?.cancel()
+
+            val readyToStart = lifecycleMutex.withLock {
+                cleanupTunnelResources()
+                runCatching { prevConnect?.join() }
+                if (sessionGeneration.get() != myGeneration) {
+                    false
+                } else {
+                    isTearingDown.set(false)
+                    true
+                }
+            }
+            if (!readyToStart) return@launch
+
             try {
                 val storage = MasqueStorage(applicationContext)
                 val settings = storage.loadSettings()
@@ -201,16 +230,28 @@ class VpnForegroundService : VpnService() {
                     onDisconnected = onTunnelDisconnected,
                     scannedEndpointProtocol = matchedScannedProtocol
                 )
+                if (isTearingDown.get() || sessionGeneration.get() != myGeneration) {
+                    runCatching { tunnel.close() }
+                    return@launch
+                }
                 activeTunnel = tunnel
 
                 val pfd = establishTun(account, settings)
                     ?: throw IOException("Failed to establish Android TUN interface")
+                if (isTearingDown.get() || sessionGeneration.get() != myGeneration) {
+                    runCatching { pfd.close() }
+                    runCatching { tunnel.close() }
+                    activeTunnel = null
+                    return@launch
+                }
                 tunInterface = pfd
                 tunOutRef.set(FileOutputStream(pfd.fileDescriptor))
                 startUnderlyingNetworkMonitoring()
 
                 val formattedEndpoint = parsedEndpoint.toString()
                 val initialPing = tunnel.measurePingMs() ?: 0
+                if (isTearingDown.get() || sessionGeneration.get() != myGeneration) return@launch
+
                 VpnStateHolder.setConnected(
                     protocol = tunnel.protocolName,
                     endpoint = formattedEndpoint,
@@ -231,7 +272,7 @@ class VpnForegroundService : VpnService() {
                     VpnStateHolder.isUiVisible.collectLatest { uiVisible ->
                         if (!uiVisible) return@collectLatest
                         var elapsedSincePingMs = PING_INTERVAL_MS
-                        while (isActive && !isTearingDown.get()) {
+                        while (isActive && !isTearingDown.get() && sessionGeneration.get() == myGeneration) {
                             if (powerManager?.isInteractive != false) {
                                 VpnStateHolder.flushBytes()
                                 if (elapsedSincePingMs >= PING_INTERVAL_MS) {
@@ -252,9 +293,11 @@ class VpnForegroundService : VpnService() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.e(TAG, "Failed to start MASQUE VPN", t)
-                VpnStateHolder.setError(t.message ?: "MASQUE connection failed")
-                disconnectAndStop(keepError = true)
+                if (sessionGeneration.get() == myGeneration && !isTearingDown.get()) {
+                    Log.e(TAG, "Failed to start MASQUE VPN", t)
+                    VpnStateHolder.setError(t.message ?: "MASQUE connection failed")
+                    disconnectAndStop(keepError = true)
+                }
             }
         }
     }
@@ -379,10 +422,11 @@ class VpnForegroundService : VpnService() {
     }
 
     private fun establishTun(account: MasqueAccount, settings: VpnSettings): ParcelFileDescriptor? {
-        if (settings.enableIPv6 && account.ipv6.isNotBlank()) {
+        val cleanV6 = account.ipv6.trim().substringBefore('/')
+        if (settings.enableIPv6 && cleanV6.isNotBlank()) {
             try {
                 val builder = buildBaseTunBuilder(account, settings).apply {
-                    addAddress(account.ipv6, 128)
+                    addAddress(cleanV6, 128)
                     addRoute("::", 0)
                     addDnsServer("2606:4700:4700::1111")
                 }
@@ -396,13 +440,14 @@ class VpnForegroundService : VpnService() {
     }
 
     private fun buildBaseTunBuilder(account: MasqueAccount, settings: VpnSettings): Builder {
+        val cleanV4 = account.ipv4.trim().substringBefore('/').ifBlank { "172.16.0.2" }
         return Builder().apply {
             setSession("Dev.Cop VPN")
-            setMtu(settings.mtu)
+            setMtu(settings.mtu.coerceIn(1280, 1500))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 setMetered(false)
             }
-            addAddress(account.ipv4.ifBlank { "172.16.0.2" }, 32)
+            addAddress(cleanV4, 32)
             addRoute("0.0.0.0", 0)
             addDnsServer("1.1.1.1")
             addDnsServer("1.0.0.1")
@@ -530,7 +575,12 @@ class VpnForegroundService : VpnService() {
             setUnderlyingNetworks(if (ordered.isNotEmpty()) ordered.toTypedArray() else emptyArray())
         }
 
-        val newPrimaryHandle = ordered.firstOrNull()?.networkHandle ?: return
+        val newPrimaryHandle = ordered.firstOrNull()?.networkHandle
+        if (newPrimaryHandle == null) {
+            // Mark loss of all physical networks so returning connectivity triggers migration/reconnect
+            activePhysicalNetworkHandle = -1L
+            return
+        }
         val currentHandle = activePhysicalNetworkHandle
         if (currentHandle == null) {
             activePhysicalNetworkHandle = newPrimaryHandle
@@ -573,16 +623,33 @@ class VpnForegroundService : VpnService() {
     }
 
     private fun disconnectAndStop(keepError: Boolean = false) {
-        if (!isTearingDown.compareAndSet(false, true)) return
-        connectJob?.cancel()
-        pingJob?.cancel()
-        handoffJob?.cancel()
-        cleanupTunnelResources()
-        if (!keepError) {
-            VpnStateHolder.setDisconnected()
+        val myDisconnectGen = sessionGeneration.incrementAndGet()
+        isTearingDown.set(true)
+        val prevConnect = connectJob
+        val prevPing = pingJob
+        val prevHandoff = handoffJob
+        connectJob = null
+        pingJob = null
+        handoffJob = null
+
+        serviceScope.launch {
+            prevHandoff?.cancel()
+            prevPing?.cancel()
+            prevConnect?.cancel()
+            lifecycleMutex.withLock {
+                cleanupTunnelResources()
+                runCatching { prevConnect?.join() }
+                if (sessionGeneration.get() == myDisconnectGen) {
+                    if (!keepError) {
+                        VpnStateHolder.setDisconnected()
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
+            }
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     private fun cleanupTunnelResources() {
@@ -657,7 +724,10 @@ class VpnForegroundService : VpnService() {
             .setContentTitle(title)
             .setContentText(content)
             .setSmallIcon(R.drawable.ic_vpn_notification)
-            .setColor(0xFF6366F1.toInt())
+            .apply {
+                notificationLargeIcon?.let { setLargeIcon(it) }
+            }
+            .setColor(0xFF0284C7.toInt())
             .setContentIntent(openPending)
             .setOngoing(true)
             .addAction(0, getString(R.string.disconnect), disconnectPending)
@@ -670,11 +740,32 @@ class VpnForegroundService : VpnService() {
     }
 
     override fun onDestroy() {
+        sessionGeneration.incrementAndGet()
         isTearingDown.set(true)
         connectJob?.cancel()
         pingJob?.cancel()
         handoffJob?.cancel()
-        cleanupTunnelResources()
+        runCatching {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            networkCallback?.let { cm?.unregisterNetworkCallback(it) }
+            networkCallback = null
+        }
+        val toCloseConnecting = connectingTunnel
+        val toCloseActive = activeTunnel
+        val toCloseTun = tunInterface
+        val readerToInterrupt = tunReaderThread
+        connectingTunnel = null
+        activeTunnel = null
+        tunInterface = null
+        tunReaderThread = null
+        if (toCloseConnecting != null || toCloseActive != null || toCloseTun != null) {
+            thread(start = true, isDaemon = true, name = "devcop-vpn-destroy-cleanup") {
+                runCatching { toCloseConnecting?.close() }
+                runCatching { toCloseActive?.close() }
+                runCatching { toCloseTun?.close() }
+                runCatching { readerToInterrupt?.interrupt() }
+            }
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -703,11 +794,14 @@ class VpnForegroundService : VpnService() {
             context.startForegroundService(intent)
         }
 
-        fun stopDisconnect(context: Context) {
+        fun stopDisconnect(context: Context): Boolean {
             val intent = Intent(context, VpnForegroundService::class.java).apply {
                 action = ACTION_DISCONNECT
             }
-            context.startService(intent)
+            return runCatching {
+                context.startService(intent)
+                true
+            }.getOrDefault(false)
         }
     }
 }

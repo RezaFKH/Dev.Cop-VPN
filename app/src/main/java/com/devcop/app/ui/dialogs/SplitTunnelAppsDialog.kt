@@ -1,11 +1,16 @@
 package com.devcop.app.ui.dialogs
 
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -13,12 +18,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallSplit
@@ -61,6 +67,7 @@ import com.devcop.app.data.InstalledAppInfo
 import com.devcop.app.data.InstalledAppsProvider
 import com.devcop.app.masque.SplitTunnelConfig
 import com.devcop.app.ui.theme.AppStrings
+import com.devcop.app.ui.theme.formatLocalized
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -70,11 +77,13 @@ private enum class SplitAppFilter {
     USER
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SplitTunnelAppsDialog(
     initialSelectedPackages: Set<String>,
     splitMode: String,
     strings: AppStrings,
+    language: String = "English",
     onDismiss: () -> Unit,
     onSave: (Set<String>) -> Unit
 ) {
@@ -83,8 +92,46 @@ fun SplitTunnelAppsDialog(
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(SplitAppFilter.ALL) }
 
-    val appsState by produceState<List<InstalledAppInfo>?>(initialValue = null, context) {
-        value = InstalledAppsProvider.loadLaunchableApps(context)
+    val iconCache = remember { LruCache<String, ImageBitmap>(128) }
+    val appsState by produceState<List<InstalledAppInfo>?>(
+        initialValue = null,
+        context,
+        initialSelectedPackages
+    ) {
+        val loaded = InstalledAppsProvider.loadLaunchableApps(context)
+        val present = loaded.mapTo(HashSet(loaded.size)) { it.packageName }
+        val missing = initialSelectedPackages.filter { it !in present }
+        if (missing.isEmpty()) {
+            value = loaded
+        } else {
+            val extras = withContext(Dispatchers.IO) {
+                val pm = context.packageManager
+                missing.map { pkg ->
+                    val appInfo = runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0L))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm.getApplicationInfo(pkg, 0)
+                        }
+                    }.getOrNull()
+                    if (appInfo != null) {
+                        val label = runCatching { pm.getApplicationLabel(appInfo).toString().trim() }
+                            .getOrNull()
+                            .takeIf { !it.isNullOrBlank() }
+                            ?: pkg
+                        val isSys = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                            (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                        InstalledAppInfo(packageName = pkg, label = label, isSystemApp = isSys)
+                    } else {
+                        InstalledAppInfo(packageName = pkg, label = pkg, isSystemApp = false)
+                    }
+                }
+            }
+            value = (loaded + extras).sortedWith(
+                compareBy<InstalledAppInfo> { it.label.lowercase() }.thenBy { it.packageName }
+            )
+        }
     }
 
     val filteredApps = remember(appsState, searchQuery, activeFilter, draftSelected) {
@@ -110,7 +157,9 @@ fun SplitTunnelAppsDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .fillMaxHeight(0.84f),
+                .widthIn(max = 560.dp)
+                .fillMaxHeight(0.86f)
+                .heightIn(max = 720.dp),
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
@@ -149,7 +198,9 @@ fun SplitTunnelAppsDialog(
                             Text(
                                 text = strings.splitTunnelPickerTitle,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             val modeLabel = if (SplitTunnelConfig.normalizeMode(splitMode) == SplitTunnelConfig.MODE_ONLY) {
                                 strings.splitTunnelOnlyLabel
@@ -157,9 +208,11 @@ fun SplitTunnelAppsDialog(
                                 strings.splitTunnelBypassLabel
                             }
                             Text(
-                                text = "$modeLabel • ${String.format(strings.splitTunnelSelectedCountFormat, draftSelected.size)}",
+                                text = "$modeLabel • ${formatLocalized(language, strings.splitTunnelSelectedCountFormat, draftSelected.size)}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -207,11 +260,10 @@ fun SplitTunnelAppsDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Filter chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
                         selected = activeFilter == SplitAppFilter.ALL,
@@ -278,6 +330,7 @@ fun SplitTunnelAppsDialog(
                                     SplitAppRow(
                                         app = app,
                                         checked = isChecked,
+                                        iconCache = iconCache,
                                         onToggle = {
                                             draftSelected = if (isChecked) {
                                                 draftSelected - app.packageName
@@ -325,16 +378,26 @@ fun SplitTunnelAppsDialog(
 private fun SplitAppRow(
     app: InstalledAppInfo,
     checked: Boolean,
+    iconCache: LruCache<String, ImageBitmap>,
     onToggle: () -> Unit
 ) {
     val context = LocalContext.current
-    val iconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = app.packageName) {
-        value = withContext(Dispatchers.IO) {
+    val cachedIcon = remember(app.packageName) { iconCache.get(app.packageName) }
+    val iconBitmap by produceState<ImageBitmap?>(
+        initialValue = cachedIcon,
+        key1 = app.packageName
+    ) {
+        if (value != null) return@produceState
+        val decoded = withContext(Dispatchers.IO) {
             runCatching {
                 InstalledAppsProvider.loadAppIcon(context, app.packageName)
                     ?.toBitmap(width = 96, height = 96)
                     ?.asImageBitmap()
             }.getOrNull()
+        }
+        if (decoded != null) {
+            iconCache.put(app.packageName, decoded)
+            value = decoded
         }
     }
 

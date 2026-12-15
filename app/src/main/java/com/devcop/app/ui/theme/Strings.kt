@@ -1,5 +1,7 @@
 package com.devcop.app.ui.theme
 
+import java.util.Locale
+
 data class AppStrings(
     val appName: String,
     val home: String,
@@ -378,3 +380,9 @@ val PersianStrings = AppStrings(
 fun getStrings(language: String): AppStrings {
     return if (language == "Persian") PersianStrings else EnglishStrings
 }
+
+fun formatLocalized(language: String, format: String, vararg args: Any?): String {
+    val locale = if (language == "Persian") Locale.forLanguageTag("fa") else Locale.US
+    return String.format(locale, format, *args)
+}
+

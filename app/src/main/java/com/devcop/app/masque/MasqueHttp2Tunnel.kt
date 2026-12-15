@@ -51,6 +51,7 @@ class MasqueHttp2Tunnel(
     private var output: OutputStream? = null
     private val writeLock = Any()
     private val closed = AtomicBoolean(false)
+    private val handshakeComplete = AtomicBoolean(false)
     private val txQueue = ArrayBlockingQueue<TxSlot>(TX_QUEUE_CAPACITY)
     private val freeSlots = ArrayBlockingQueue<TxSlot>(TX_QUEUE_CAPACITY)
 
@@ -75,6 +76,7 @@ class MasqueHttp2Tunnel(
                 val baseSocket = Socket()
                 protectSocket(baseSocket)
                 baseSocket.tcpNoDelay = true
+                baseSocket.keepAlive = true
                 baseSocket.soTimeout = connectTimeoutMs.toInt().coerceAtLeast(3_000)
                 baseSocket.connect(InetSocketAddress(endpointIp, endpointPort), connectTimeoutMs.toInt().coerceAtLeast(2_000))
                 rawSocket = baseSocket
@@ -102,6 +104,9 @@ class MasqueHttp2Tunnel(
                     throw IOException("Expected ALPN h2, negotiated '$negotiated'")
                 }
 
+                // Clear read timeout before readerThread enters blocking readFully() so idle tunnels never time out;
+                // CONNECT response timeout is enforced below via withTimeout(connectTimeoutMs) -> close().
+                tls.soTimeout = 0
                 sslSocket = tls
                 val out = BufferedOutputStream(tls.outputStream, IO_BUFFER_SIZE)
                 output = out
@@ -135,8 +140,7 @@ class MasqueHttp2Tunnel(
             withTimeout(connectTimeoutMs.coerceAtLeast(3_000L)) {
                 connectReady.await()
             }
-            // Clear read timeout once tunnel stream is established so idle periods don't time out
-            runCatching { sslSocket?.soTimeout = 0 }
+            handshakeComplete.set(true)
         } catch (t: Throwable) {
             close()
             throw t
@@ -184,42 +188,55 @@ class MasqueHttp2Tunnel(
                         }
                         input.readFully(targetBuf, 0, payloadLen)
 
-                        if (capsuleLen + payloadLen > capsuleBuf.size) {
-                            val newCap = maxOf(capsuleBuf.size * 2, capsuleLen + payloadLen)
-                            capsuleBuf = capsuleBuf.copyOf(newCap)
-                        }
-                        System.arraycopy(targetBuf, 0, capsuleBuf, capsuleLen, payloadLen)
-                        capsuleLen += payloadLen
-
-                        var offset = 0
-                        while (offset < capsuleLen) {
-                            val cType = QuicVarint.parse(capsuleBuf, offset, capsuleLen) ?: break
-                            val cLen = QuicVarint.parse(capsuleBuf, offset + cType.bytesRead, capsuleLen) ?: break
-                            val hdrSize = cType.bytesRead + cLen.bytesRead
-                            if (cLen.value < 0L || cLen.value > MAX_CAPSULE_PAYLOAD_BYTES) {
-                                throw IOException("MASQUE HTTP/2 capsule length out of bounds: ${cLen.value}")
+                        var dataStart = 0
+                        var dataLen = payloadLen
+                        if ((flags and FLAG_PADDED) != 0) {
+                            val padLen = targetBuf[0].toInt() and 0xFF
+                            if (1 + padLen > payloadLen) {
+                                throw IOException("Invalid padded HTTP/2 DATA frame")
                             }
-                            val totalCapsuleSize = hdrSize + cLen.value.toInt()
-                            if (offset + totalCapsuleSize > capsuleLen) break
-
-                            if (cType.value == 0L && cLen.value > 0L) {
-                                val pktLen = cLen.value.toInt()
-                                HpackSupport.dispatchDatagramContextSlice(
-                                    capsuleBuf,
-                                    offset + hdrSize,
-                                    pktLen,
-                                    onPacketReceived
-                                )
-                            }
-                            offset += totalCapsuleSize
+                            dataStart = 1
+                            dataLen = payloadLen - 1 - padLen
                         }
 
-                        if (offset > 0) {
-                            val remaining = capsuleLen - offset
-                            if (remaining > 0) {
-                                System.arraycopy(capsuleBuf, offset, capsuleBuf, 0, remaining)
+                        if (dataLen > 0) {
+                            if (capsuleLen + dataLen > capsuleBuf.size) {
+                                val newCap = maxOf(capsuleBuf.size * 2, capsuleLen + dataLen)
+                                capsuleBuf = capsuleBuf.copyOf(newCap)
                             }
-                            capsuleLen = remaining
+                            System.arraycopy(targetBuf, dataStart, capsuleBuf, capsuleLen, dataLen)
+                            capsuleLen += dataLen
+
+                            var offset = 0
+                            while (offset < capsuleLen) {
+                                val cType = QuicVarint.parse(capsuleBuf, offset, capsuleLen) ?: break
+                                val cLen = QuicVarint.parse(capsuleBuf, offset + cType.bytesRead, capsuleLen) ?: break
+                                val hdrSize = cType.bytesRead + cLen.bytesRead
+                                if (cLen.value < 0L || cLen.value > MAX_CAPSULE_PAYLOAD_BYTES) {
+                                    throw IOException("MASQUE HTTP/2 capsule length out of bounds: ${cLen.value}")
+                                }
+                                val totalCapsuleSize = hdrSize + cLen.value.toInt()
+                                if (offset + totalCapsuleSize > capsuleLen) break
+
+                                if (cType.value == 0L && cLen.value > 0L) {
+                                    val pktLen = cLen.value.toInt()
+                                    HpackSupport.dispatchDatagramContextSlice(
+                                        capsuleBuf,
+                                        offset + hdrSize,
+                                        pktLen,
+                                        onPacketReceived
+                                    )
+                                }
+                                offset += totalCapsuleSize
+                            }
+
+                            if (offset > 0) {
+                                val remaining = capsuleLen - offset
+                                if (remaining > 0) {
+                                    System.arraycopy(capsuleBuf, offset, capsuleBuf, 0, remaining)
+                                }
+                                capsuleLen = remaining
+                            }
                         }
 
                         unackedConnBytes += payloadLen
@@ -277,8 +294,32 @@ class MasqueHttp2Tunnel(
 
                     FRAME_HEADERS -> {
                         if (streamId == 1) {
-                            val status = HpackSupport.extractH2StatusCode(payload)
+                            var hdrStart = 0
+                            var hdrEnd = payload.size
+                            if ((flags and FLAG_PADDED) != 0) {
+                                if (hdrEnd < 1) throw IOException("Invalid padded HTTP/2 HEADERS frame")
+                                val padLen = payload[0].toInt() and 0xFF
+                                hdrStart = 1
+                                hdrEnd -= padLen
+                            }
+                            if ((flags and FLAG_PRIORITY) != 0) {
+                                hdrStart += 5
+                            }
+                            if (hdrStart > hdrEnd) {
+                                throw IOException("Malformed HTTP/2 HEADERS frame offsets")
+                            }
+                            val headerBlock = if (hdrStart == 0 && hdrEnd == payload.size) {
+                                payload
+                            } else {
+                                payload.copyOfRange(hdrStart, hdrEnd)
+                            }
+                            val status = HpackSupport.extractH2StatusCode(headerBlock)
                             if (status in 200..299) {
+                                if ((flags and FLAG_END_STREAM) != 0) {
+                                    val err = EOFException("Server closed MASQUE HTTP/2 stream immediately")
+                                    connectReady.completeExceptionally(err)
+                                    throw err
+                                }
                                 connectReady.complete(Unit)
                             } else {
                                 val err = IOException("MASQUE HTTP/2 CONNECT rejected with status $status")
@@ -313,7 +354,9 @@ class MasqueHttp2Tunnel(
         } finally {
             if (!closed.getAndSet(true)) {
                 closeSockets()
-                onDisconnected(exitError)
+                if (handshakeComplete.get()) {
+                    onDisconnected(exitError)
+                }
             }
         }
     }
@@ -355,7 +398,9 @@ class MasqueHttp2Tunnel(
             txQueue.clear()
             if (exitError != null && !closed.getAndSet(true)) {
                 closeSockets()
-                onDisconnected(exitError)
+                if (handshakeComplete.get()) {
+                    onDisconnected(exitError)
+                }
             }
         }
     }
@@ -524,5 +569,7 @@ class MasqueHttp2Tunnel(
         private const val FLAG_ACK = 0x1
         private const val FLAG_END_STREAM = 0x1
         private const val FLAG_END_HEADERS = 0x4
+        private const val FLAG_PADDED = 0x8
+        private const val FLAG_PRIORITY = 0x20
     }
 }
