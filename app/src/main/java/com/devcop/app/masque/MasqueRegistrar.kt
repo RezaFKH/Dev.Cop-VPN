@@ -208,10 +208,14 @@ object MasqueRegistrar {
                 writer.flush()
             }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = if (stream != null) {
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            } else {
+                ""
+            }
             if (code !in 200..299) {
-                throw IllegalStateException("Cloudflare API $method $code: $text")
+                throw IllegalStateException("Cloudflare API $method $code: ${text.ifBlank { conn.responseMessage.orEmpty() }}")
             }
             return text
         } finally {

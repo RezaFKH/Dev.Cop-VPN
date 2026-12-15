@@ -258,9 +258,11 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
                     protocolConflict = protocolConflict,
                     onToggleConnection = onToggleVpn,
                     onProtocolChange = { newProto ->
+                        viewModel.clearStatusError()
                         viewModel.updateSettings(settings.copy(protocolVersion = newProto))
                     },
                     onSwitchProtocolAndConnect = { resolvedProto ->
+                        viewModel.clearStatusError()
                         viewModel.updateSettings(settings.copy(protocolVersion = resolvedProto))
                         onToggleVpn()
                     },
@@ -297,6 +299,8 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
                 )
                 3 -> SettingsScreen(
                     settings = settings,
+                    isVpnActive = isConnected || isConnecting,
+                    onReconnectVpn = { viewModel.startVpnConnection() },
                     onUpdateSettings = { newSettings -> viewModel.updateSettings(newSettings) }
                 )
                 4 -> AboutScreen(language = settings.language)

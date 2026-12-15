@@ -2,6 +2,7 @@ package com.devcop.app.data
 
 import com.devcop.app.masque.AetherEndpoint
 import com.devcop.app.masque.MasqueTlsConfig
+import com.devcop.app.masque.SplitTunnelConfig
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -56,5 +57,8 @@ data class VpnSettings(
     val scanTransport: String = "HTTP/2 MASQUE", // HTTP/2, HTTP/3, or automatic H3->H2 fallback
     val scanAddress: String = "162.159.198.255",
     val scanPort: String = "443",
-    val zeroTrustScan: Boolean = false
+    val zeroTrustScan: Boolean = false,
+    val splitTunnelEnabled: Boolean = false,
+    val splitTunnelMode: String = SplitTunnelConfig.MODE_BYPASS,
+    val splitTunnelApps: Set<String> = emptySet()
 )

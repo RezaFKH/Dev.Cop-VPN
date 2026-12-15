@@ -9,9 +9,6 @@ import tech.kwik.core.DatagramSocketFactory
 import tech.kwik.core.QuicClientConnection
 import tech.kwik.core.QuicStream
 import tech.kwik.core.log.NullLogger
-import tech.kwik.qpack.Decoder
-import tech.kwik.qpack.Encoder
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
@@ -23,7 +20,6 @@ import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.cert.X509Certificate
 import java.time.Duration
-import java.util.AbstractMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -85,6 +81,8 @@ class MasqueHttp3Tunnel(
                         return sock
                     }
                 }
+
+                MasqueTlsConfig.ensureAgent15PlatformMapping()
 
                 val builder = QuicClientConnection.newBuilder()
                     .host(resolvedSni)
@@ -172,20 +170,17 @@ class MasqueHttp3Tunnel(
                     this[qsidBytes.size] = 0x00 // Context ID 0
                 }
 
-                val encoder = Encoder.newBuilder().build()
-                val headers = listOf(
-                    AbstractMap.SimpleEntry(":method", "CONNECT"),
-                    AbstractMap.SimpleEntry(":protocol", "cf-connect-ip"),
-                    AbstractMap.SimpleEntry(":scheme", "https"),
-                    AbstractMap.SimpleEntry(":authority", "cloudflareaccess.com"),
-                    AbstractMap.SimpleEntry(":path", "/"),
-                    AbstractMap.SimpleEntry("capsule-protocol", "?1"),
-                    AbstractMap.SimpleEntry("user-agent", "")
+                val headerPayload = QpackSupport.encodeRequestHeaders(
+                    listOf(
+                        ":method" to "CONNECT",
+                        ":protocol" to "cf-connect-ip",
+                        ":scheme" to "https",
+                        ":authority" to "cloudflareaccess.com",
+                        ":path" to "/",
+                        "capsule-protocol" to "?1",
+                        "user-agent" to ""
+                    )
                 )
-                val compressed = encoder.compressHeaders(headers)
-                compressed.flip()
-                val headerPayload = ByteArray(compressed.remaining())
-                compressed.get(headerPayload)
 
                 val frameOut = ByteArrayOutputStream()
                 frameOut.write(0x01) // FRAME_TYPE_HEADERS
@@ -257,7 +252,6 @@ class MasqueHttp3Tunnel(
     }
 
     private fun readConnectResponseStatus(input: InputStream): Int {
-        val decoder = Decoder.newBuilder().build()
         while (!closed.get()) {
             val frameType = QuicVarint.read(input)
             val frameLen = QuicVarint.read(input)
@@ -267,9 +261,7 @@ class MasqueHttp3Tunnel(
             val payload = ByteArray(frameLen.toInt())
             readExactly(input, payload)
             if (frameType == 0x01L) {
-                val decoded = decoder.decodeStream(ByteArrayInputStream(payload))
-                val statusStr = decoded.firstOrNull { it.key == ":status" }?.value
-                return statusStr?.toIntOrNull() ?: 0
+                return QpackSupport.decodeStatusCode(payload)
             }
         }
         throw EOFException("Closed before receiving HTTP/3 response headers")

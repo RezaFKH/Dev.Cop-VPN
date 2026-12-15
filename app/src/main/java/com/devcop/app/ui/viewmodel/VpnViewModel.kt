@@ -223,8 +223,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isGeneratingKey.value = true
             _keyGenError.value = null
-            val scannedBest = _scannedEndpoints.value.firstOrNull()?.formattedEndpoint()
-            val result = MasqueRegistrar.register(defaultEndpoint = scannedBest)
+            val preferredEndpoint = _currentKey.value.endpoint.takeIf { it.isNotBlank() }
+                ?: _scannedEndpoints.value.firstOrNull()?.formattedEndpoint()
+            val result = MasqueRegistrar.register(defaultEndpoint = preferredEndpoint)
             result.onSuccess { account ->
                 storage.saveAccount(account)
                 _currentKey.value = account.toMasqueKey()
@@ -245,6 +246,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             val currentSettings = _settings.value
             val preferredPeer = AetherEndpoint.of(currentSettings.scanAddress, currentSettings.scanPort)?.toString()
             appendScanLog("Starting Aether MASQUE scan: ${currentSettings.scanMode}, ${currentSettings.scanIpVersion}, ${currentSettings.scanTransport}, ${preferredPeer ?: "no preferred peer"}")
+            val loggedFailureKeys = java.util.Collections.synchronizedSet(HashSet<String>())
             try {
                 val results = MasqueEndpointScanner.scan(
                     protocolVersion = currentSettings.scanTransport,
@@ -262,6 +264,12 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     onCandidateResult = { peer, result ->
                         result?.let { appendScanLog("[+] candidate ok $peer rtt=${it.pingMs}ms") }
+                    },
+                    onCandidateError = { peer, proto, reason ->
+                        val dedupKey = "$proto:$reason"
+                        if (loggedFailureKeys.size < 6 && loggedFailureKeys.add(dedupKey)) {
+                            appendScanLog("[!] probe $peer ($proto) -> $reason")
+                        }
                     }
                 )
                 if (results.isEmpty()) {

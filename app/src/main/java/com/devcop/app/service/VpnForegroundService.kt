@@ -29,6 +29,8 @@ import com.devcop.app.masque.MasqueHttp3Tunnel
 import com.devcop.app.masque.MasqueRegistrar
 import com.devcop.app.masque.MasqueTlsConfig
 import com.devcop.app.masque.MasqueTunnel
+import com.devcop.app.masque.SplitTunnelConfig
+import com.devcop.app.masque.TunAppFilterPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +58,9 @@ class VpnForegroundService : VpnService() {
 
     @Volatile
     private var activeTunnel: MasqueTunnel? = null
+
+    @Volatile
+    private var connectingTunnel: MasqueTunnel? = null
 
     @Volatile
     private var tunInterface: ParcelFileDescriptor? = null
@@ -277,9 +282,12 @@ class VpnForegroundService : VpnService() {
                     sni = sni,
                     protectSocket = { sock -> protect(sock) }
                 )
+                connectingTunnel = h2
                 h2.connect(onPacketReceived, onDisconnected)
+                connectingTunnel = null
                 h2
             } catch (err: Throwable) {
+                connectingTunnel = null
                 if (scannedEndpointProtocol != null && scannedEndpointProtocol.contains("HTTP/3") && !scannedEndpointProtocol.contains("HTTP/2")) {
                     throw IOException("HTTP/2 MASQUE failed on HTTP/3-verified endpoint. Switch Tunnel Protocol to HTTP/3 MASQUE or Auto.", err)
                 }
@@ -298,9 +306,12 @@ class VpnForegroundService : VpnService() {
                     sni = sni,
                     protectDatagramSocket = { sock -> protect(sock) }
                 )
+                connectingTunnel = h3
                 h3.connect(onPacketReceived, onDisconnected)
+                connectingTunnel = null
                 h3
             } catch (err: Throwable) {
+                connectingTunnel = null
                 if (scannedEndpointProtocol != null && scannedEndpointProtocol.contains("HTTP/2") && !scannedEndpointProtocol.contains("HTTP/3")) {
                     throw IOException("HTTP/3 MASQUE failed on HTTP/2-verified endpoint. Switch Tunnel Protocol to HTTP/2 MASQUE or Auto.", err)
                 }
@@ -319,9 +330,13 @@ class VpnForegroundService : VpnService() {
                 sni = sni,
                 protectDatagramSocket = { sock -> protect(sock) }
             )
+            connectingTunnel = h3
             h3.connect(onPacketReceived, onDisconnected)
+            connectingTunnel = null
             h3
         } catch (h3Error: Throwable) {
+            connectingTunnel = null
+            if (isTearingDown.get()) throw h3Error
             Log.w(TAG, "HTTP/3 MASQUE failed (${h3Error.message}), falling back to HTTP/2 MASQUE")
             val h2 = MasqueHttp2Tunnel(
                 endpointIp = endpointIp,
@@ -332,8 +347,15 @@ class VpnForegroundService : VpnService() {
                 sni = sni,
                 protectSocket = { sock -> protect(sock) }
             )
-            h2.connect(onPacketReceived, onDisconnected)
-            h2
+            try {
+                connectingTunnel = h2
+                h2.connect(onPacketReceived, onDisconnected)
+                connectingTunnel = null
+                h2
+            } catch (h2Error: Throwable) {
+                connectingTunnel = null
+                throw h2Error
+            }
         }
     }
 
@@ -384,7 +406,31 @@ class VpnForegroundService : VpnService() {
             addRoute("0.0.0.0", 0)
             addDnsServer("1.1.1.1")
             addDnsServer("1.0.0.1")
-            runCatching { addDisallowedApplication(packageName) }
+            when (
+                val appPlan = SplitTunnelConfig.resolvePlan(
+                    enabled = settings.splitTunnelEnabled,
+                    mode = settings.splitTunnelMode,
+                    selectedPackages = settings.splitTunnelApps,
+                    selfPackageName = packageName
+                )
+            ) {
+                is TunAppFilterPlan.AllowApps -> {
+                    var addedCount = 0
+                    for (pkg in appPlan.packages) {
+                        if (runCatching { addAllowedApplication(pkg) }.isSuccess) {
+                            addedCount++
+                        }
+                    }
+                    if (addedCount == 0) {
+                        runCatching { addDisallowedApplication(packageName) }
+                    }
+                }
+                is TunAppFilterPlan.DisallowApps -> {
+                    for (pkg in appPlan.packages) {
+                        runCatching { addDisallowedApplication(pkg) }
+                    }
+                }
+            }
         }
     }
 
@@ -541,6 +587,8 @@ class VpnForegroundService : VpnService() {
 
     private fun cleanupTunnelResources() {
         stopUnderlyingNetworkMonitoring()
+        runCatching { connectingTunnel?.close() }
+        connectingTunnel = null
         runCatching { activeTunnel?.close() }
         activeTunnel = null
         runCatching { tunInterface?.close() }
@@ -608,7 +656,8 @@ class VpnForegroundService : VpnService() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(content)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_vpn_notification)
+            .setColor(0xFF6366F1.toInt())
             .setContentIntent(openPending)
             .setOngoing(true)
             .addAction(0, getString(R.string.disconnect), disconnectPending)

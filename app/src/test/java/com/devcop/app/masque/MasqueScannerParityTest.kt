@@ -138,12 +138,19 @@ class MasqueScannerParityTest {
     fun `masqueSniOf validates domains per Aether quic rules`() {
         assertEquals("www.cloudflare.com", MasqueTlsConfig.masqueSniOf(null).getOrThrow())
         assertEquals("www.cloudflare.com", MasqueTlsConfig.masqueSniOf("   ").getOrThrow())
+        assertEquals("www.cloudflare.com", MasqueTlsConfig.masqueSniOf("").getOrThrow())
+        assertEquals("chatgpt.com", MasqueTlsConfig.masqueSniOf("chatgpt.com").getOrThrow())
+        assertEquals("chatgpt.com", MasqueTlsConfig.masqueSniOf(" ChatGPT.COM ").getOrThrow())
         assertEquals("example.cloudflare.com", MasqueTlsConfig.masqueSniOf(" Example.Cloudflare.com. ").getOrThrow())
 
         assertTrue(MasqueTlsConfig.masqueSniOf("162.159.198.2").isFailure)
+        assertTrue(MasqueTlsConfig.masqueSniOf("162.159").isFailure)
         assertTrue(MasqueTlsConfig.masqueSniOf("[2606:4700:103::1]").isFailure)
         assertTrue(MasqueTlsConfig.masqueSniOf("invalid..domain.com").isFailure)
         assertTrue(MasqueTlsConfig.masqueSniOf("nodot").isFailure)
+        assertTrue(MasqueTlsConfig.masqueSniOf("chatgpt.c").isFailure)
+        assertTrue(MasqueTlsConfig.masqueSniOf("chatgpt.com:443").isFailure)
+        assertTrue(MasqueTlsConfig.masqueSniOf("https://chatgpt.com").isFailure)
         assertTrue(MasqueTlsConfig.masqueSniOf("bad/domain.com").isFailure)
     }
 
@@ -302,5 +309,127 @@ class MasqueScannerParityTest {
             assertNotNull(incoming)
             incoming.close()
         }
+    }
+
+    @Test
+    fun `ironclad probe retries DNS when first query is dropped`() {
+        runBlocking {
+            val localIp = byteArrayOf(172.toByte(), 16, 0, 2)
+            val gstaticIp = byteArrayOf(142.toByte(), 250.toByte(), 184.toByte(), 196.toByte())
+            val serverDnsIp = byteArrayOf(1, 1, 1, 1)
+            val incoming = Channel<ByteArray>(capacity = 16)
+            var dnsAttempts = 0
+            var serverSeq = 42_000L
+
+            val sendPacket: (ByteArray) -> Unit = { pkt ->
+                val proto = pkt[9].toInt() and 0xFF
+                if (proto == 17) {
+                    dnsAttempts++
+                    if (dnsAttempts >= 2) {
+                        val sport = ((pkt[20].toInt() and 0xFF) shl 8) or (pkt[21].toInt() and 0xFF)
+                        val txIdHi = pkt[28]
+                        val txIdLo = pkt[29]
+                        val qname = byteArrayOf(
+                            3, 'w'.code.toByte(), 'w'.code.toByte(), 'w'.code.toByte(),
+                            7, 'g'.code.toByte(), 's'.code.toByte(), 't'.code.toByte(), 'a'.code.toByte(), 't'.code.toByte(), 'i'.code.toByte(), 'c'.code.toByte(),
+                            3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+                            0
+                        )
+                        val dnsResp = ByteArrayOutputStream().apply {
+                            write(txIdHi.toInt() and 0xFF); write(txIdLo.toInt() and 0xFF)
+                            write(0x81); write(0x80)
+                            write(0x00); write(0x01)
+                            write(0x00); write(0x01)
+                            write(0x00); write(0x00); write(0x00); write(0x00)
+                            write(qname); write(0x00); write(0x01); write(0x00); write(0x01)
+                            write(0xC0); write(0x0C)
+                            write(0x00); write(0x01)
+                            write(0x00); write(0x01)
+                            write(0x00); write(0x00); write(0x00); write(0x3C)
+                            write(0x00); write(0x04)
+                            write(gstaticIp)
+                        }.toByteArray()
+                        incoming.trySend(
+                            MasqueDataPlaneProbe.buildIpv4UdpPacket(
+                                srcIp = serverDnsIp,
+                                dstIp = localIp,
+                                srcPort = 53,
+                                dstPort = sport,
+                                payload = dnsResp
+                            )
+                        )
+                    }
+                } else if (proto == 6) {
+                    val sport = ((pkt[20].toInt() and 0xFF) shl 8) or (pkt[21].toInt() and 0xFF)
+                    val clientSeq = ((pkt[24].toLong() and 0xFFL) shl 24) or
+                        ((pkt[25].toLong() and 0xFFL) shl 16) or
+                        ((pkt[26].toLong() and 0xFFL) shl 8) or
+                        (pkt[27].toLong() and 0xFFL)
+                    val flags = pkt[33].toInt() and 0x3F
+                    val dataOffset = ((pkt[32].toInt() ushr 4) and 0x0F) * 4
+                    val payloadLen = pkt.size - 20 - dataOffset
+
+                    if ((flags and 0x02) != 0) {
+                        incoming.trySend(
+                            MasqueDataPlaneProbe.buildIpv4TcpPacket(
+                                srcIp = gstaticIp,
+                                dstIp = localIp,
+                                srcPort = 80,
+                                dstPort = sport,
+                                seqNum = serverSeq,
+                                ackNum = clientSeq + 1L,
+                                flags = 0x12
+                            )
+                        )
+                        serverSeq += 1L
+                    } else if (payloadLen > 0) {
+                        val httpResp = "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+                        incoming.trySend(
+                            MasqueDataPlaneProbe.buildIpv4TcpPacket(
+                                srcIp = gstaticIp,
+                                dstIp = localIp,
+                                srcPort = 80,
+                                dstPort = sport,
+                                seqNum = serverSeq,
+                                ackNum = clientSeq + payloadLen,
+                                flags = 0x18,
+                                payload = httpResp
+                            )
+                        )
+                    }
+                }
+            }
+
+            MasqueDataPlaneProbe.runIroncladHttp204Probe(
+                localIpv4 = localIp,
+                sendPacket = sendPacket,
+                incomingPackets = incoming,
+                timeoutMs = 3_500L
+            )
+            assertTrue("Expected DNS retry attempt after initial drop", dnsAttempts >= 2)
+            incoming.close()
+        }
+    }
+
+    @Test
+    fun `hpack decoder safely rejects truncated and overflowing integers`() {
+        // Truncated indexed header integer (0xFF requires continuation bytes)
+        assertEquals(0, HpackSupport.extractH2StatusCode(byteArrayOf(0xFF.toByte())))
+        // Truncated multi-byte continuation
+        assertEquals(0, HpackSupport.extractH2StatusCode(byteArrayOf(0xFF.toByte(), 0x80.toByte())))
+        // Overflowing 32-bit HPACK integer (> Int.MAX_VALUE)
+        assertEquals(
+            0,
+            HpackSupport.extractH2StatusCode(
+                byteArrayOf(
+                    0xFF.toByte(),
+                    0xFF.toByte(),
+                    0xFF.toByte(),
+                    0xFF.toByte(),
+                    0xFF.toByte(),
+                    0x7F
+                )
+            )
+        )
     }
 }

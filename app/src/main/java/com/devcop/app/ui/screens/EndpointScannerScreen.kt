@@ -80,8 +80,10 @@ fun EndpointScannerScreen(
     var toolsExpanded by remember { mutableStateOf(false) }
 
     val preferredPeer = AetherEndpoint.of(scanAddress, scanPort)?.toString()
+    val preferredPeerValidOrBlank = scanAddress.isBlank() || preferredPeer != null
     val validatedSni = MasqueTlsConfig.masqueSniOf(masqueSni)
     val validSni = validatedSni.isSuccess
+    val canStartScan = preferredPeerValidOrBlank && validSni
     val command = buildScanCommand(
         scanMode = activeScanMode.type,
         ip = activeIpScan.type,
@@ -314,9 +316,9 @@ fun EndpointScannerScreen(
                     } else {
                         Button(
                             onClick = {
-                                if (preferredPeer != null && validSni) onStartScan()
+                                if (canStartScan) onStartScan()
                             },
-                            enabled = preferredPeer != null && validSni,
+                            enabled = canStartScan,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -330,6 +332,13 @@ fun EndpointScannerScreen(
                             Icon(Icons.Default.Radar, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(strings.startScanButton, fontWeight = FontWeight.Bold)
+                        }
+                        if (!canStartScan) {
+                            Text(
+                                text = if (!validSni) strings.masqueSniInvalid else strings.scanPeerInvalid,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -548,7 +557,10 @@ fun EndpointScannerScreen(
         }
 
         // Discovered Endpoints Items
-        items(endpoints) { ep ->
+        items(
+            items = endpoints,
+            key = { "${it.formattedEndpoint()}_${it.protocol}" }
+        ) { ep ->
             val epString = ep.formattedEndpoint()
             val isSelected = selectedEndpoint == epString
 
@@ -876,5 +888,6 @@ private fun buildScanCommand(scanMode: String, ip: String, transport: String, sn
         TRANSPORT_H3 -> "--h3"
         else -> "--h3"
     }
-    return "aether --bind 127.0.0.1:10819 --protocol masque --scan $scanMode --ip $ip --masque-sni ${sni.trim()} $transportFlag --peer $peer"
+    val peerFlag = if (peer.isNotBlank()) " --peer $peer" else ""
+    return "aether --bind 127.0.0.1:10819 --protocol masque --scan $scanMode --ip $ip --masque-sni ${sni.trim()} $transportFlag$peerFlag"
 }

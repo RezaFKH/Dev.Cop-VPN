@@ -98,7 +98,8 @@ object MasqueEndpointScanner {
         avoidIps: Set<String> = emptySet(),
         preferredPeer: String? = null,
         onProgress: ((ScanProgress) -> Unit)? = null,
-        onCandidateResult: ((String, ScannedEndpoint?) -> Unit)? = null
+        onCandidateResult: ((String, ScannedEndpoint?) -> Unit)? = null,
+        onCandidateError: ((String, String, String) -> Unit)? = null
     ): List<ScannedEndpoint> = withContext(Dispatchers.IO) {
         val resolvedSni = MasqueTlsConfig.masqueSniOrDefault(sni)
         val strategy = scanMode.strategy()
@@ -160,7 +161,8 @@ object MasqueEndpointScanner {
                         ironclad = ironclad,
                         timeoutMs = strategy.perProbeTimeoutMs,
                         sharedCallbackExec = sharedCallbackExec,
-                        sharedDatagramExec = sharedDatagramExec
+                        sharedDatagramExec = sharedDatagramExec,
+                        onCandidateError = onCandidateError
                     )
                     onCandidateResult?.invoke(AetherEndpoint.formatHostPort(ip, port), verified)
                     resultChannel.trySend(verified)
@@ -289,23 +291,28 @@ object MasqueEndpointScanner {
         ironclad: Boolean,
         timeoutMs: Long,
         sharedCallbackExec: ExecutorService?,
-        sharedDatagramExec: ExecutorService?
+        sharedDatagramExec: ExecutorService?,
+        onCandidateError: ((String, String, String) -> Unit)? = null
     ): ScannedEndpoint? {
         return when (protocolVersion) {
             "HTTP/2 MASQUE" -> verifyOverProtocol(
                 ip, port, useHttp3 = false, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
+                onCandidateError
             )
             "HTTP/3 MASQUE" -> verifyOverProtocol(
                 ip, port, useHttp3 = true, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
+                onCandidateError
             )
             else -> verifyOverProtocol(
                 ip, port, useHttp3 = true, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
+                onCandidateError
             ) ?: verifyOverProtocol(
                 ip, port, useHttp3 = false, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
+                onCandidateError
             )
         }
     }
@@ -323,7 +330,8 @@ object MasqueEndpointScanner {
         ironclad: Boolean,
         timeoutMs: Long,
         sharedCallbackExec: ExecutorService?,
-        sharedDatagramExec: ExecutorService?
+        sharedDatagramExec: ExecutorService?,
+        onCandidateError: ((String, String, String) -> Unit)? = null
     ): ScannedEndpoint? {
         val packetChannel = Channel<ByteArray>(capacity = 32)
         val tunnel: MasqueTunnel = if (useHttp3) {
@@ -415,11 +423,22 @@ object MasqueEndpointScanner {
             )
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onCandidateError?.invoke(
+                AetherEndpoint.formatHostPort(ip, port),
+                if (useHttp3) "HTTP/3" else "HTTP/2",
+                formatProbeError(t)
+            )
             null
         } finally {
             runCatching { packetChannel.close() }
             runCatching { tunnel.close() }
         }
+    }
+
+    private fun formatProbeError(t: Throwable): String {
+        val type = t.javaClass.simpleName.ifBlank { "Error" }
+        val msg = t.message?.replace('\n', ' ')?.trim()?.take(100).orEmpty()
+        return if (msg.isNotEmpty()) "$type: $msg" else type
     }
 }

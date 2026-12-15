@@ -108,12 +108,20 @@ object HpackSupport {
         var idx = start + 1
         if (value == mask) {
             var shift = 0
+            var terminated = false
             while (idx < buf.size) {
+                if (shift > 28) return null
                 val b = buf[idx++].toInt() and 0xFF
-                value += (b and 0x7F) shl shift
-                if ((b and 0x80) == 0) break
+                val next = value.toLong() + ((b.toLong() and 0x7FL) shl shift)
+                if (next > Int.MAX_VALUE) return null
+                value = next.toInt()
+                if ((b and 0x80) == 0) {
+                    terminated = true
+                    break
+                }
                 shift += 7
             }
+            if (!terminated) return null
         }
         return value to idx
     }
@@ -136,7 +144,7 @@ object HpackSupport {
 /**
  * RFC 7541 Appendix B canonical HPACK Huffman decoder.
  */
-private object HpackHuffman {
+internal object HpackHuffman {
     private class Node {
         var sym: Int = -1
         var left: Node? = null

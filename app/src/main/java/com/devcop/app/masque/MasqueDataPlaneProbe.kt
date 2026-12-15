@@ -6,6 +6,7 @@ package com.devcop.app.masque
 
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.Inet4Address
@@ -172,7 +173,7 @@ object MasqueDataPlaneProbe {
         val version = (ipPacket[0].toInt() ushr 4) and 0x0F
         if (version != 4) return null
         val ihl = (ipPacket[0].toInt() and 0x0F) * 4
-        if (ihl < 20 || ipPacket[9].toInt() != 17 || ipPacket.size < ihl + 8 + 12) return null
+        if (ihl < 20 || (ipPacket[9].toInt() and 0xFF) != 17 || ipPacket.size < ihl + 8 + 12) return null
         val dstPort = ((ipPacket[ihl + 2].toInt() and 0xFF) shl 8) or (ipPacket[ihl + 3].toInt() and 0xFF)
         if (dstPort != expectedPort) return null
 
@@ -232,11 +233,17 @@ object MasqueDataPlaneProbe {
             var resolvedIp: ByteArray? = null
             var lastDnsSend = System.currentTimeMillis()
             while (resolvedIp == null) {
-                val pkt = withTimeout(800L) { incomingPackets.receiveCatching().getOrNull() }
-                if (pkt != null) {
-                    resolvedIp = extractDnsARecord(pkt, dnsPort, dnsTxId)
+                val res = withTimeoutOrNull(800L) { incomingPackets.receiveCatching() }
+                if (res != null) {
+                    if (res.isClosed) {
+                        throw IOException("Tunnel closed during Ironclad DNS probe")
+                    }
+                    val pkt = res.getOrNull()
+                    if (pkt != null) {
+                        resolvedIp = extractDnsARecord(pkt, dnsPort, dnsTxId)
+                    }
                 }
-                if (resolvedIp == null && System.currentTimeMillis() - lastDnsSend >= 700L) {
+                if (resolvedIp == null && System.currentTimeMillis() - lastDnsSend >= DATA_PROBE_RESEND_MS) {
                     sendPacket(dnsQueryPkt)
                     lastDnsSend = System.currentTimeMillis()
                 }
@@ -375,7 +382,7 @@ object MasqueDataPlaneProbe {
     private fun parseTcpSegment(ipPacket: ByteArray, expectDstPort: Int, expectSrcPort: Int): TcpSegment? {
         if (ipPacket.size < 40) return null
         val version = (ipPacket[0].toInt() ushr 4) and 0x0F
-        if (version != 4 || ipPacket[9].toInt() != 6) return null
+        if (version != 4 || (ipPacket[9].toInt() and 0xFF) != 6) return null
         val ihl = (ipPacket[0].toInt() and 0x0F) * 4
         if (ihl < 20 || ipPacket.size < ihl + 20) return null
         val srcPort = ((ipPacket[ihl].toInt() and 0xFF) shl 8) or (ipPacket[ihl + 1].toInt() and 0xFF)

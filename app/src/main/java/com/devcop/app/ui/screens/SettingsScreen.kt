@@ -15,10 +15,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Settings
@@ -30,12 +35,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.devcop.app.data.VpnSettings
 import com.devcop.app.masque.AetherEndpoint
 import com.devcop.app.masque.IpScan
 import com.devcop.app.masque.MasqueTlsConfig
 import com.devcop.app.masque.ScanMode
+import com.devcop.app.masque.SplitTunnelConfig
+import com.devcop.app.ui.dialogs.SplitTunnelAppsDialog
 import com.devcop.app.ui.theme.getStrings
 
 private const val TRANSPORT_H2 = "HTTP/2 MASQUE"
@@ -45,6 +54,8 @@ private const val TRANSPORT_AUTO = "HTTP/3 & HTTP/2"
 @Composable
 fun SettingsScreen(
     settings: VpnSettings,
+    isVpnActive: Boolean = false,
+    onReconnectVpn: () -> Unit = {},
     onUpdateSettings: (VpnSettings) -> Unit
 ) {
     val strings = getStrings(settings.language)
@@ -56,8 +67,18 @@ fun SettingsScreen(
 
     var appearanceExpanded by remember { mutableStateOf(true) }
     var scannerConfigExpanded by remember { mutableStateOf(false) }
+    var splitTunnelExpanded by remember { mutableStateOf(false) }
+    var showSplitAppsDialog by remember { mutableStateOf(false) }
+    var splitSettingsDirtyWhileActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isVpnActive) {
+        if (!isVpnActive) {
+            splitSettingsDirtyWhileActive = false
+        }
+    }
 
     val preferredPeer = AetherEndpoint.of(settings.scanAddress, settings.scanPort)?.toString()
+    val preferredPeerInvalid = settings.scanAddress.isNotBlank() && preferredPeer == null
 
     val colorOptions = listOf(
         "Indigo" to Color(0xFF6366F1),
@@ -466,7 +487,7 @@ fun SettingsScreen(
                                         value = settings.scanAddress,
                                         onValueChange = { address -> onUpdateSettings(settings.copy(scanAddress = address)) },
                                         singleLine = true,
-                                        isError = preferredPeer == null,
+                                        isError = preferredPeerInvalid,
                                         label = { Text(strings.scanAddressLabel) },
                                         modifier = Modifier
                                             .weight(1f)
@@ -479,7 +500,11 @@ fun SettingsScreen(
                                             onUpdateSettings(settings.copy(scanPort = digits))
                                         },
                                         singleLine = true,
-                                        isError = preferredPeer == null,
+                                        isError = preferredPeerInvalid,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Done
+                                        ),
                                         label = { Text(strings.scanPortLabel) },
                                         modifier = Modifier
                                             .weight(0.42f)
@@ -487,9 +512,9 @@ fun SettingsScreen(
                                     )
                                 }
                                 Text(
-                                    text = strings.scanPeerHint,
+                                    text = if (preferredPeerInvalid) strings.scanPeerInvalid else strings.scanPeerHint,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (preferredPeerInvalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
@@ -499,12 +524,12 @@ fun SettingsScreen(
                                     value = sniInput,
                                     onValueChange = { next ->
                                         sniInput = next
-                                        if (next.isBlank()) {
+                                        if (next.isEmpty()) {
                                             sniError = false
-                                            onUpdateSettings(settings.copy(masqueSni = MasqueTlsConfig.DEFAULT_MASQUE_SNI))
+                                            onUpdateSettings(settings.copy(masqueSni = ""))
                                         } else {
                                             val validated = MasqueTlsConfig.masqueSniOf(next)
-                                            if (validated.isSuccess) {
+                                            if (next.isNotBlank() && validated.isSuccess) {
                                                 sniError = false
                                                 onUpdateSettings(settings.copy(masqueSni = validated.getOrThrow()))
                                             } else {
@@ -516,20 +541,28 @@ fun SettingsScreen(
                                     placeholder = { Text(MasqueTlsConfig.DEFAULT_MASQUE_SNI) },
                                     singleLine = true,
                                     isError = sniError,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        imeAction = ImeAction.Done,
+                                        autoCorrectEnabled = false
+                                    ),
                                     supportingText = {
                                         Text(if (sniError) strings.masqueSniInvalid else strings.masqueSniHint)
                                     },
                                     trailingIcon = {
-                                        if (sniInput != MasqueTlsConfig.DEFAULT_MASQUE_SNI) {
-                                            TextButton(
+                                        if (sniInput.isNotEmpty()) {
+                                            IconButton(
                                                 onClick = {
-                                                    sniInput = MasqueTlsConfig.DEFAULT_MASQUE_SNI
+                                                    sniInput = ""
                                                     sniError = false
-                                                    onUpdateSettings(settings.copy(masqueSni = MasqueTlsConfig.DEFAULT_MASQUE_SNI))
+                                                    onUpdateSettings(settings.copy(masqueSni = ""))
                                                 },
-                                                modifier = Modifier.testTag("btn_reset_masque_sni")
+                                                modifier = Modifier.testTag("btn_clear_masque_sni")
                                             ) {
-                                                Text(strings.resetDefault)
+                                                Icon(
+                                                    imageVector = Icons.Default.Clear,
+                                                    contentDescription = "Clear MASQUE SNI"
+                                                )
                                             }
                                         }
                                     },
@@ -575,5 +608,323 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // 3. Section: Split Tunneling (Per-app bypass or allow-list routing)
+        item {
+            val activeMode = SplitTunnelConfig.normalizeMode(settings.splitTunnelMode)
+            val appCount = settings.splitTunnelApps.size
+            val summaryText = if (!settings.splitTunnelEnabled) {
+                strings.splitTunnelDisabledSummary
+            } else {
+                val modeName = if (activeMode == SplitTunnelConfig.MODE_ONLY) {
+                    strings.splitTunnelOnlyLabel
+                } else {
+                    strings.splitTunnelBypassLabel
+                }
+                "$modeName • ${String.format(strings.splitTunnelSelectedCountFormat, appCount)}"
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { splitTunnelExpanded = !splitTunnelExpanded }
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = strings.splitTunnelTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = { splitTunnelExpanded = !splitTunnelExpanded }) {
+                            Icon(
+                                imageVector = if (splitTunnelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = "Toggle Split Tunneling"
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = splitTunnelExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                            // Enable Switch
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp)
+                                ) {
+                                    Text(
+                                        text = strings.splitTunnelEnableLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = strings.splitTunnelEnableHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = settings.splitTunnelEnabled,
+                                    onCheckedChange = { checked ->
+                                        if (isVpnActive) splitSettingsDirtyWhileActive = true
+                                        onUpdateSettings(settings.copy(splitTunnelEnabled = checked))
+                                    },
+                                    modifier = Modifier.testTag("switch_split_tunnel")
+                                )
+                            }
+
+                            // Routing Mode
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = strings.splitTunnelModeLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = activeMode == SplitTunnelConfig.MODE_BYPASS,
+                                        onClick = {
+                                            if (isVpnActive && activeMode != SplitTunnelConfig.MODE_BYPASS) {
+                                                splitSettingsDirtyWhileActive = true
+                                            }
+                                            onUpdateSettings(settings.copy(splitTunnelMode = SplitTunnelConfig.MODE_BYPASS))
+                                        },
+                                        label = { Text(strings.splitTunnelBypassLabel) },
+                                        modifier = Modifier.testTag("chip_split_mode_bypass")
+                                    )
+                                    FilterChip(
+                                        selected = activeMode == SplitTunnelConfig.MODE_ONLY,
+                                        onClick = {
+                                            if (isVpnActive && activeMode != SplitTunnelConfig.MODE_ONLY) {
+                                                splitSettingsDirtyWhileActive = true
+                                            }
+                                            onUpdateSettings(settings.copy(splitTunnelMode = SplitTunnelConfig.MODE_ONLY))
+                                        },
+                                        label = { Text(strings.splitTunnelOnlyLabel) },
+                                        modifier = Modifier.testTag("chip_split_mode_only")
+                                    )
+                                }
+                                Text(
+                                    text = if (activeMode == SplitTunnelConfig.MODE_ONLY) {
+                                        strings.splitTunnelOnlyHint
+                                    } else {
+                                        strings.splitTunnelBypassHint
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            // App Picker Trigger + Selected Summary
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = { showSplitAppsDialog = true },
+                                        modifier = Modifier.testTag("btn_choose_split_apps")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Apps,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(strings.splitTunnelChooseApps)
+                                    }
+
+                                    if (appCount > 0) {
+                                        TextButton(
+                                            onClick = {
+                                                if (isVpnActive) splitSettingsDirtyWhileActive = true
+                                                onUpdateSettings(settings.copy(splitTunnelApps = emptySet()))
+                                            },
+                                            modifier = Modifier.testTag("btn_clear_split_apps")
+                                        ) {
+                                            Text(strings.splitTunnelClearAll)
+                                        }
+                                    }
+                                }
+
+                                if (appCount == 0) {
+                                    Text(
+                                        text = strings.splitTunnelEmptyAppsHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Text(
+                                        text = String.format(strings.splitTunnelSelectedCountFormat, appCount),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        val sortedPkgs = settings.splitTunnelApps.sorted()
+                                        sortedPkgs.take(6).forEach { pkg ->
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                            ) {
+                                                Text(
+                                                    text = pkg.substringAfterLast('.'),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                        if (sortedPkgs.size > 6) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "+${sortedPkgs.size - 6}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Active VPN Reconnect Banner
+                            if (isVpnActive && splitSettingsDirtyWhileActive) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = strings.splitTunnelReconnectNotice,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                splitSettingsDirtyWhileActive = false
+                                                onReconnectVpn()
+                                            },
+                                            modifier = Modifier.testTag("btn_reconnect_split_tunnel")
+                                        ) {
+                                            Text(strings.splitTunnelReconnectButton)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSplitAppsDialog) {
+        SplitTunnelAppsDialog(
+            initialSelectedPackages = settings.splitTunnelApps,
+            splitMode = settings.splitTunnelMode,
+            strings = strings,
+            onDismiss = { showSplitAppsDialog = false },
+            onSave = { updatedPackages ->
+                if (isVpnActive && updatedPackages != settings.splitTunnelApps) {
+                    splitSettingsDirtyWhileActive = true
+                }
+                val autoEnable = updatedPackages.isNotEmpty() || settings.splitTunnelEnabled
+                onUpdateSettings(
+                    settings.copy(
+                        splitTunnelApps = updatedPackages,
+                        splitTunnelEnabled = autoEnable
+                    )
+                )
+                showSplitAppsDialog = false
+            }
+        )
     }
 }

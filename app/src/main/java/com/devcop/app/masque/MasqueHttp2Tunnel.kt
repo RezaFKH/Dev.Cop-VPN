@@ -70,71 +70,77 @@ class MasqueHttp2Tunnel(
         val connectReady = CompletableDeferred<Unit>()
         val resolvedSni = MasqueTlsConfig.masqueSniOrDefault(sni)
 
-        withContext(Dispatchers.IO) {
-            val baseSocket = Socket()
-            protectSocket(baseSocket)
-            baseSocket.tcpNoDelay = true
-            baseSocket.soTimeout = connectTimeoutMs.toInt().coerceAtLeast(3_000)
-            baseSocket.connect(InetSocketAddress(endpointIp, endpointPort), connectTimeoutMs.toInt().coerceAtLeast(2_000))
-            rawSocket = baseSocket
+        try {
+            withContext(Dispatchers.IO) {
+                val baseSocket = Socket()
+                protectSocket(baseSocket)
+                baseSocket.tcpNoDelay = true
+                baseSocket.soTimeout = connectTimeoutMs.toInt().coerceAtLeast(3_000)
+                baseSocket.connect(InetSocketAddress(endpointIp, endpointPort), connectTimeoutMs.toInt().coerceAtLeast(2_000))
+                rawSocket = baseSocket
 
-            val sslCtx = SSLContext.getInstance("TLS")
-            sslCtx.init(
-                arrayOf(DerCertGenerator.createClientKeyManager(clientCertificate, clientPrivateKey)),
-                arrayOf(DerCertGenerator.createPinningTrustManager(peerPublicKey, resolvedSni)),
-                SecureRandom()
-            )
-
-            val tls = sslCtx.socketFactory.createSocket(
-                baseSocket,
-                resolvedSni,
-                endpointPort,
-                true
-            ) as SSLSocket
-
-            MasqueTlsConfig.applyChromeH2TlsProfile(tls, resolvedSni, arrayOf("h2", "http/1.1"))
-            tls.startHandshake()
-            val negotiated = tls.applicationProtocol
-            if (negotiated != null && negotiated.isNotEmpty() && negotiated != "h2") {
-                tls.close()
-                throw IOException("Expected ALPN h2, negotiated '$negotiated'")
-            }
-
-            sslSocket = tls
-            val out = BufferedOutputStream(tls.outputStream, IO_BUFFER_SIZE)
-            output = out
-            val input = DataInputStream(BufferedInputStream(tls.inputStream, IO_BUFFER_SIZE))
-
-            // Send HTTP/2 client connection preface + Aether flow control settings
-            synchronized(writeLock) {
-                out.write(H2_PREFACE)
-                val settingsPayload = byteArrayOf(
-                    0x00, 0x02, 0x00, 0x00, 0x00, 0x00, // SETTINGS_ENABLE_PUSH = 0
-                    0x00, 0x04, 0x00, 0x80.toByte(), 0x00, 0x00, // SETTINGS_INITIAL_WINDOW_SIZE = 8MB
-                    0x00, 0x05, 0x00, 0x01, 0x00, 0x00  // SETTINGS_MAX_FRAME_SIZE = 65536
+                val sslCtx = SSLContext.getInstance("TLS")
+                sslCtx.init(
+                    arrayOf(DerCertGenerator.createClientKeyManager(clientCertificate, clientPrivateKey)),
+                    arrayOf(DerCertGenerator.createPinningTrustManager(peerPublicKey, resolvedSni)),
+                    SecureRandom()
                 )
-                writeFrameLocked(out, FRAME_SETTINGS, 0, 0, settingsPayload)
-                // Connection-level WINDOW_UPDATE -> 16MB total window
-                writeWindowUpdateLocked(out, 0, (16 * 1024 * 1024) - 65_535)
-                // Stream 1: CONNECT cloudflareaccess.com:443 with cf-connect-ip headers
-                val headerBlock = encodeConnectHeaders()
-                writeFrameLocked(out, FRAME_HEADERS, FLAG_END_HEADERS, 1, headerBlock)
-                out.flush()
+
+                val tls = sslCtx.socketFactory.createSocket(
+                    baseSocket,
+                    resolvedSni,
+                    endpointPort,
+                    true
+                ) as SSLSocket
+
+                tls.soTimeout = connectTimeoutMs.toInt().coerceAtLeast(3_000)
+                MasqueTlsConfig.applyChromeH2TlsProfile(tls, resolvedSni, arrayOf("h2", "http/1.1"))
+                tls.startHandshake()
+                val negotiated = MasqueTlsConfig.getNegotiatedApplicationProtocol(tls)
+                if (negotiated != null && negotiated.isNotEmpty() && negotiated != "h2") {
+                    tls.close()
+                    throw IOException("Expected ALPN h2, negotiated '$negotiated'")
+                }
+
+                sslSocket = tls
+                val out = BufferedOutputStream(tls.outputStream, IO_BUFFER_SIZE)
+                output = out
+                val input = DataInputStream(BufferedInputStream(tls.inputStream, IO_BUFFER_SIZE))
+
+                // Send HTTP/2 client connection preface + Aether flow control settings
+                synchronized(writeLock) {
+                    out.write(H2_PREFACE)
+                    val settingsPayload = byteArrayOf(
+                        0x00, 0x02, 0x00, 0x00, 0x00, 0x00, // SETTINGS_ENABLE_PUSH = 0
+                        0x00, 0x04, 0x00, 0x80.toByte(), 0x00, 0x00, // SETTINGS_INITIAL_WINDOW_SIZE = 8MB
+                        0x00, 0x05, 0x00, 0x01, 0x00, 0x00  // SETTINGS_MAX_FRAME_SIZE = 65536
+                    )
+                    writeFrameLocked(out, FRAME_SETTINGS, 0, 0, settingsPayload)
+                    // Connection-level WINDOW_UPDATE -> 16MB total window
+                    writeWindowUpdateLocked(out, 0, (16 * 1024 * 1024) - 65_535)
+                    // Stream 1: CONNECT cloudflareaccess.com:443 with cf-connect-ip headers
+                    val headerBlock = encodeConnectHeaders()
+                    writeFrameLocked(out, FRAME_HEADERS, FLAG_END_HEADERS, 1, headerBlock)
+                    out.flush()
+                }
+
+                writerThread = thread(start = true, isDaemon = true, name = "masque-h2-writer") {
+                    writeLoop(out, onDisconnected)
+                }
+                readerThread = thread(start = true, isDaemon = true, name = "masque-h2-reader") {
+                    readLoop(input, out, connectReady, onPacketReceived, onDisconnected)
+                }
             }
 
-            writerThread = thread(start = true, isDaemon = true, name = "masque-h2-writer") {
-                writeLoop(out)
+            withTimeout(connectTimeoutMs.coerceAtLeast(3_000L)) {
+                connectReady.await()
             }
-            readerThread = thread(start = true, isDaemon = true, name = "masque-h2-reader") {
-                readLoop(input, out, connectReady, onPacketReceived, onDisconnected)
-            }
+            // Clear read timeout once tunnel stream is established so idle periods don't time out
+            runCatching { sslSocket?.soTimeout = 0 }
+        } catch (t: Throwable) {
+            close()
+            throw t
         }
-
-        withTimeout(connectTimeoutMs.coerceAtLeast(3_000L)) {
-            connectReady.await()
-        }
-        // Clear read timeout once tunnel stream is established so idle periods don't time out
-        runCatching { sslSocket?.soTimeout = 0 }
     }
 
     private fun readLoop(
@@ -165,6 +171,10 @@ class MasqueHttp2Tunnel(
                     ((headerBuf[7].toInt() and 0xFF) shl 8) or
                     (headerBuf[8].toInt() and 0xFF)
 
+                if (payloadLen > MAX_H2_FRAME_BYTES) {
+                    throw IOException("MASQUE HTTP/2 frame too large: $payloadLen")
+                }
+
                 if (frameType == FRAME_DATA && streamId == 1) {
                     if (payloadLen > 0) {
                         val targetBuf = if (payloadLen <= framePayloadScratch.size) {
@@ -186,6 +196,9 @@ class MasqueHttp2Tunnel(
                             val cType = QuicVarint.parse(capsuleBuf, offset, capsuleLen) ?: break
                             val cLen = QuicVarint.parse(capsuleBuf, offset + cType.bytesRead, capsuleLen) ?: break
                             val hdrSize = cType.bytesRead + cLen.bytesRead
+                            if (cLen.value < 0L || cLen.value > MAX_CAPSULE_PAYLOAD_BYTES) {
+                                throw IOException("MASQUE HTTP/2 capsule length out of bounds: ${cLen.value}")
+                            }
                             val totalCapsuleSize = hdrSize + cLen.value.toInt()
                             if (offset + totalCapsuleSize > capsuleLen) break
 
@@ -305,7 +318,8 @@ class MasqueHttp2Tunnel(
         }
     }
 
-    private fun writeLoop(out: OutputStream) {
+    private fun writeLoop(out: OutputStream, onDisconnected: (Throwable?) -> Unit) {
+        var exitError: Throwable? = null
         try {
             while (!closed.get()) {
                 val first = try {
@@ -335,10 +349,14 @@ class MasqueHttp2Tunnel(
                     }
                 }
             }
-        } catch (_: Throwable) {
-            // Socket closed or closing; readerLoop reports disconnection
+        } catch (t: Throwable) {
+            exitError = t
         } finally {
             txQueue.clear()
+            if (exitError != null && !closed.getAndSet(true)) {
+                closeSockets()
+                onDisconnected(exitError)
+            }
         }
     }
 
@@ -396,6 +414,10 @@ class MasqueHttp2Tunnel(
             }
         } catch (_: Throwable) {
             null
+        } finally {
+            if (pendingPingDeferred === deferred) {
+                pendingPingDeferred = null
+            }
         }
     }
 
@@ -486,6 +508,8 @@ class MasqueHttp2Tunnel(
         private val H2_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
 
         private const val IO_BUFFER_SIZE = 32 * 1024
+        private const val MAX_H2_FRAME_BYTES = 1024 * 1024
+        private const val MAX_CAPSULE_PAYLOAD_BYTES = 256 * 1024L
         private const val TX_QUEUE_CAPACITY = 256
         private const val MAX_FLUSH_BATCH_PACKETS = 16
         private const val MAX_FLUSH_BATCH_BYTES = 24 * 1024

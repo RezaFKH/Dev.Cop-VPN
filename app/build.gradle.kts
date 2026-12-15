@@ -96,7 +96,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.tech.kwik.kwik)
     implementation(libs.tech.kwik.agent15)
-    implementation(libs.tech.kwik.qpack)
+    // Replaced with Android 9-compatible pure-Kotlin QpackSupport:
+    // implementation(libs.tech.kwik.qpack)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)
