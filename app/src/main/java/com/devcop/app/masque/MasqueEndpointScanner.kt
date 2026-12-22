@@ -240,6 +240,42 @@ object MasqueEndpointScanner {
         }
     }
 
+    suspend fun probeSingleEndpoint(
+        ip: String,
+        port: Int,
+        protocolVersion: String,
+        sni: String = MasqueTlsConfig.DEFAULT_MASQUE_SNI,
+        account: MasqueAccount? = null,
+        timeoutMs: Long = 5_000L
+    ): ScannedEndpoint? = withContext(Dispatchers.IO) {
+        val resolvedSni = MasqueTlsConfig.masqueSniOrDefault(sni)
+        val identity = resolveProbeIdentity(account)
+        val localIpv4Bytes = MasqueDataPlaneProbe.parseIpv4Bytes(account?.ipv4)
+        val useHttp3AtAll = protocolVersion != "HTTP/2 MASQUE"
+        val callbackExec = if (useHttp3AtAll) Executors.newSingleThreadExecutor() else null
+        val datagramExec = if (useHttp3AtAll) Executors.newSingleThreadExecutor() else null
+        try {
+            verifyCandidate(
+                ip = ip,
+                port = port,
+                protocolVersion = protocolVersion,
+                sni = resolvedSni,
+                clientCert = identity.certificate,
+                privateKey = identity.privateKey,
+                peerPublicKey = identity.peerPublicKey,
+                localIpv4Bytes = localIpv4Bytes,
+                dataCheck = true,
+                ironclad = false,
+                timeoutMs = timeoutMs,
+                sharedCallbackExec = callbackExec,
+                sharedDatagramExec = datagramExec
+            )
+        } finally {
+            runCatching { callbackExec?.shutdownNow() }
+            runCatching { datagramExec?.shutdownNow() }
+        }
+    }
+
     private data class ProbeIdentity(
         val certificate: X509Certificate,
         val privateKey: PrivateKey,

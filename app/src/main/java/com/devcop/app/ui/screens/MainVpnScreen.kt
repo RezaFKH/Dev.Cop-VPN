@@ -301,6 +301,8 @@ fun MainVpnScreen(
                                     text = statusError,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(

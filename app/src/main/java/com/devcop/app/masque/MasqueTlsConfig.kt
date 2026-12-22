@@ -148,10 +148,30 @@ object MasqueTlsConfig {
     private fun isAsciiAlphaNum(ch: Char): Boolean =
         ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9'
 
-    fun selectChromeOrderedCiphers(supported: Array<String>): Array<String> {
+    fun selectChromeOrderedCiphers(
+        supported: Array<String>,
+        preferChaCha20: Boolean = false
+    ): Array<String> {
         val supportedSet = supported.toHashSet()
+        val tls13 = if (preferChaCha20) {
+            listOf(
+                "TLS_CHACHA20_POLY1305_SHA256",
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_AES_256_GCM_SHA384"
+            )
+        } else {
+            CHROME_TLS13_CIPHERS
+        }
+        val tls12 = if (preferChaCha20) {
+            listOf(
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
+            ) + CHROME_TLS12_CIPHERS
+        } else {
+            CHROME_TLS12_CIPHERS
+        }
         val ordered = mutableListOf<String>()
-        for (suite in CHROME_TLS13_CIPHERS + CHROME_TLS12_CIPHERS) {
+        for (suite in tls13 + tls12) {
             if (suite in supportedSet && suite !in ordered) {
                 ordered.add(suite)
             }
@@ -173,7 +193,9 @@ object MasqueTlsConfig {
     fun applyChromeH2TlsProfile(
         sslSocket: SSLSocket,
         sni: String,
-        alpn: Array<String> = arrayOf("h2", "http/1.1")
+        alpn: Array<String> = arrayOf("h2", "http/1.1"),
+        useSessionTickets: Boolean = true,
+        preferChaCha20: Boolean = false
     ) {
         val supportedProtocols = sslSocket.supportedProtocols.toSet()
         val wantedProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in supportedProtocols }
@@ -181,15 +203,18 @@ object MasqueTlsConfig {
             sslSocket.enabledProtocols = wantedProtocols.toTypedArray()
         }
 
-        sslSocket.enabledCipherSuites = selectChromeOrderedCiphers(sslSocket.supportedCipherSuites)
+        sslSocket.enabledCipherSuites = selectChromeOrderedCiphers(
+            supported = sslSocket.supportedCipherSuites,
+            preferChaCha20 = preferChaCha20
+        )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            Api29TlsHelper.setUseSessionTickets(sslSocket, true)
+            Api29TlsHelper.setUseSessionTickets(sslSocket, useSessionTickets)
         } else {
             runCatching {
                 sslSocket.javaClass
                     .getMethod("setUseSessionTickets", Boolean::class.javaPrimitiveType)
-                    .invoke(sslSocket, true)
+                    .invoke(sslSocket, useSessionTickets)
             }
         }
 

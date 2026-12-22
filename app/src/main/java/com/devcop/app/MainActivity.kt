@@ -154,6 +154,7 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
     val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val scanError by viewModel.scanError.collectAsStateWithLifecycle()
     val scanLog by viewModel.scanLog.collectAsStateWithLifecycle()
+    val probingEndpointKey by viewModel.probingEndpointKey.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val protocolConflict by viewModel.protocolConflict.collectAsStateWithLifecycle()
 
@@ -265,12 +266,18 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
                         errorMessage = scanError,
                         language = settings.language,
                         tunnelProtocol = settings.protocolVersion,
+                        probingEndpointKey = probingEndpointKey,
                         onSwitchTunnelProtocol = { resolvedProto ->
                             viewModel.updateSettings(settings.copy(protocolVersion = resolvedProto))
                         },
                         onStartScan = { viewModel.startScanning() },
                         onCancelScan = { viewModel.cancelScanning() },
-                        onSelectEndpoint = { ep -> viewModel.selectEndpoint(ep) }
+                        onSelectEndpoint = { ep -> viewModel.selectEndpoint(ep) },
+                        onToggleFavorite = { ep -> viewModel.toggleFavoriteEndpoint(ep) },
+                        onAddCustomEndpoint = { addr, port, proto -> viewModel.addCustomEndpoint(addr, port, proto) },
+                        onRemoveEndpoint = { ep -> viewModel.removeEndpoint(ep) },
+                        onRepingEndpoint = { ep -> viewModel.repingEndpoint(ep) },
+                        onDismissError = { viewModel.clearScanError() }
                     )
                     3 -> SettingsScreen(
                         settings = settings,

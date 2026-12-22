@@ -96,7 +96,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _keyGenError = MutableStateFlow<String?>(null)
     val keyGenError: StateFlow<String?> = _keyGenError.asStateFlow()
 
-    private val _scannedEndpoints = MutableStateFlow(storage.loadEndpoints())
+    private val _scannedEndpoints = MutableStateFlow(sortEndpoints(storage.loadEndpoints()))
     val scannedEndpoints: StateFlow<List<ScannedEndpoint>> = _scannedEndpoints.asStateFlow()
 
     private val _isScanning = MutableStateFlow(false)
@@ -110,6 +110,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _scanLog = MutableStateFlow<List<String>>(emptyList())
     val scanLog: StateFlow<List<String>> = _scanLog.asStateFlow()
+    private val _probingEndpointKey = MutableStateFlow<String?>(null)
+    val probingEndpointKey: StateFlow<String?> = _probingEndpointKey.asStateFlow()
     private var scanJob: Job? = null
 
     private val _settings = MutableStateFlow(storage.loadSettings())
@@ -283,8 +285,28 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     _scanError.value = "No verified MASQUE endpoints found. Check network connectivity or scan mode."
                     appendScanLog("[-] scan completed: no verified endpoints")
                 } else {
-                    _scannedEndpoints.value = results
-                    storage.saveEndpoints(results)
+                    val existing = _scannedEndpoints.value
+                    val preservedByKey = existing
+                        .filter { it.isFavorite || it.isCustom }
+                        .associateBy { it.formattedEndpoint() }
+                    val mergedByKey = LinkedHashMap<String, ScannedEndpoint>()
+                    for (ep in results) {
+                        val key = ep.formattedEndpoint()
+                        val kept = preservedByKey[key]
+                        mergedByKey[key] = if (kept != null) {
+                            ep.copy(isFavorite = kept.isFavorite, isCustom = kept.isCustom)
+                        } else {
+                            ep
+                        }
+                    }
+                    for ((key, kept) in preservedByKey) {
+                        if (key !in mergedByKey) {
+                            mergedByKey[key] = kept
+                        }
+                    }
+                    val sorted = sortEndpoints(mergedByKey.values.toList())
+                    _scannedEndpoints.value = sorted
+                    storage.saveEndpoints(sorted)
                     val best = results.first()
                     selectEndpoint(best)
                     appendScanLog("[+] selected best endpoint ${best.formattedEndpoint()} (${best.pingMs}ms)")
@@ -320,8 +342,111 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleFavoriteEndpoint(endpoint: ScannedEndpoint) {
+        val targetKey = endpoint.formattedEndpoint()
+        val updated = sortEndpoints(
+            _scannedEndpoints.value.map { ep ->
+                if (ep.formattedEndpoint() == targetKey) ep.copy(isFavorite = !ep.isFavorite) else ep
+            }
+        )
+        _scannedEndpoints.value = updated
+        storage.saveEndpoints(updated)
+    }
+
+    fun addCustomEndpoint(address: String, port: String, protocol: String): String? {
+        val parsed = AetherEndpoint.of(address.trim(), port.trim()) ?: return "invalid"
+        val key = parsed.toString()
+        if (_scannedEndpoints.value.any { it.formattedEndpoint() == key }) return "duplicate"
+        val newEp = ScannedEndpoint(
+            ipAddress = parsed.host,
+            port = parsed.port,
+            pingMs = 0,
+            packetLoss = 0.0,
+            speedMbps = 0.0,
+            isOptimal = false,
+            protocol = protocol,
+            isFavorite = true,
+            isCustom = true
+        )
+        val updated = sortEndpoints(listOf(newEp) + _scannedEndpoints.value)
+        _scannedEndpoints.value = updated
+        storage.saveEndpoints(updated)
+        selectEndpoint(newEp)
+        return null
+    }
+
+    fun removeEndpoint(endpoint: ScannedEndpoint) {
+        val targetKey = endpoint.formattedEndpoint()
+        val updated = _scannedEndpoints.value.filterNot { it.formattedEndpoint() == targetKey }
+        _scannedEndpoints.value = updated
+        storage.saveEndpoints(updated)
+        if (_currentKey.value.endpoint == targetKey) {
+            updated.firstOrNull()?.let { selectEndpoint(it) }
+        }
+    }
+
+    fun repingEndpoint(endpoint: ScannedEndpoint) {
+        val key = endpoint.formattedEndpoint()
+        if (_probingEndpointKey.value != null) return
+        viewModelScope.launch {
+            _probingEndpointKey.value = key
+            _scanError.value = null
+            try {
+                val probeProto = when {
+                    endpoint.protocol == "HTTP/2" -> "HTTP/2 MASQUE"
+                    endpoint.protocol == "HTTP/3" -> "HTTP/3 MASQUE"
+                    else -> _settings.value.protocolVersion
+                }
+                val probed = MasqueEndpointScanner.probeSingleEndpoint(
+                    ip = endpoint.ipAddress,
+                    port = endpoint.port,
+                    protocolVersion = probeProto,
+                    sni = _settings.value.masqueSni,
+                    account = storage.loadAccount()
+                )
+                if (probed != null) {
+                    val updated = sortEndpoints(
+                        _scannedEndpoints.value.map { ep ->
+                            if (ep.formattedEndpoint() == key) {
+                                probed.copy(
+                                    isFavorite = ep.isFavorite,
+                                    isCustom = ep.isCustom,
+                                    isOptimal = ep.isOptimal
+                                )
+                            } else {
+                                ep
+                            }
+                        }
+                    )
+                    _scannedEndpoints.value = updated
+                    storage.saveEndpoints(updated)
+                    appendScanLog("[+] re-ping ok $key rtt=${probed.pingMs}ms (${probed.protocol})")
+                } else {
+                    _scanError.value = "Endpoint $key did not respond to MASQUE probe."
+                    appendScanLog("[-] re-ping failed $key")
+                }
+            } finally {
+                _probingEndpointKey.value = null
+            }
+        }
+    }
+
+    fun clearScanError() {
+        _scanError.value = null
+    }
+
     fun updateSettings(newSettings: VpnSettings) {
         _settings.value = newSettings
         storage.saveSettings(newSettings)
+    }
+
+    private fun sortEndpoints(list: List<ScannedEndpoint>): List<ScannedEndpoint> {
+        return list
+            .distinctBy { it.formattedEndpoint() }
+            .sortedWith(
+                compareByDescending<ScannedEndpoint> { it.isFavorite }
+                    .thenBy { if (it.pingMs > 0) it.pingMs else Int.MAX_VALUE }
+                    .thenBy { it.packetLoss }
+            )
     }
 }

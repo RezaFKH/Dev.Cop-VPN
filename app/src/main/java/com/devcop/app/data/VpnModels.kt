@@ -38,7 +38,9 @@ data class ScannedEndpoint(
     val packetLoss: Double,
     val speedMbps: Double,
     val isOptimal: Boolean,
-    val protocol: String = "HTTP/3 & HTTP/2"
+    val protocol: String = "HTTP/3 & HTTP/2",
+    val isFavorite: Boolean = false,
+    val isCustom: Boolean = false
 ) {
     fun formattedEndpoint(): String = AetherEndpoint.formatHostPort(ipAddress, port)
 }

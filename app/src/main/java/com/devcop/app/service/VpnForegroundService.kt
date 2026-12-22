@@ -61,6 +61,13 @@ class VpnForegroundService : VpnService() {
     private var connectJob: Job? = null
     private var pingJob: Job? = null
     private var handoffJob: Job? = null
+    private var reconnectJob: Job? = null
+
+    @Volatile
+    private var reconnectAttempt: Int = 0
+
+    @Volatile
+    private var forceHardenedTlsRetry: Boolean = false
 
     @Volatile
     private var activeTunnel: MasqueTunnel? = null
@@ -103,6 +110,8 @@ class VpnForegroundService : VpnService() {
             ACTION_CONNECT -> {
                 val endpointOverride = intent.getStringExtra(EXTRA_ENDPOINT)
                 val protocolOverride = intent.getStringExtra(EXTRA_PROTOCOL)
+                reconnectAttempt = 0
+                forceHardenedTlsRetry = false
                 startForegroundWithNotification(getString(R.string.app_name), "Connecting via MASQUE...")
                 startTunnelSession(endpointOverride, protocolOverride)
                 return START_NOT_STICKY
@@ -124,10 +133,13 @@ class VpnForegroundService : VpnService() {
         val prevConnect = connectJob
         val prevPing = pingJob
         val prevHandoff = handoffJob
+        val prevReconnect = reconnectJob
         pingJob = null
         handoffJob = null
+        reconnectJob = null
 
         connectJob = serviceScope.launch {
+            prevReconnect?.cancel()
             prevHandoff?.cancel()
             prevPing?.cancel()
             prevConnect?.cancel()
@@ -169,8 +181,6 @@ class VpnForegroundService : VpnService() {
 
                 val targetEndpoint = explicitEndpoint ?: account.endpoint.ifBlank { DEFAULT_ENDPOINT }
                 val parsedEndpoint = parseEndpoint(targetEndpoint)
-                val endpointIp = parsedEndpoint.host
-                val endpointPort = parsedEndpoint.port
                 val resolvedSni = MasqueTlsConfig.masqueSniOrDefault(settings.masqueSni)
                 val privateKey = DerCertGenerator.decodePrivateKey(account.privateKeyPkcs8Base64)
                 val publicKey = DerCertGenerator.decodePublicKey(account.publicKeySpkiBase64)
@@ -204,13 +214,25 @@ class VpnForegroundService : VpnService() {
                     }
                 }
 
+                val sessionEstablished = AtomicBoolean(false)
                 val onTunnelDisconnected: (Throwable?) -> Unit = { err ->
                     if (!isTearingDown.get() && sessionGeneration.get() == myGeneration) {
                         Log.w(TAG, "MASQUE tunnel disconnected: ${err?.message}")
-                        if (err != null) {
-                            VpnStateHolder.setError(err.message ?: "Tunnel disconnected")
+                        if (MasqueHttp2Tunnel.isTlsRecordMacError(err)) {
+                            forceHardenedTlsRetry = true
                         }
-                        disconnectAndStop(keepError = err != null)
+                        if (sessionEstablished.get() && reconnectAttempt < MAX_RECONNECT_ATTEMPTS) {
+                            scheduleAutoReconnect(
+                                endpointOverride = endpointOverride,
+                                protocolOverride = protocolOverride,
+                                lastError = err
+                            )
+                        } else {
+                            if (err != null) {
+                                VpnStateHolder.setError(MasqueHttp2Tunnel.formatUserFacingError(err))
+                            }
+                            disconnectAndStop(keepError = err != null)
+                        }
                     }
                 }
 
@@ -218,10 +240,19 @@ class VpnForegroundService : VpnService() {
                     .firstOrNull { it.formattedEndpoint() == parsedEndpoint.toString() }
                     ?.protocol
 
-                val tunnel = connectBestTunnel(
+                val backupEndpoints = if (endpointOverride == null) {
+                    buildBackupEndpoints(
+                        primary = parsedEndpoint,
+                        scannedEndpoints = scannedEndpoints
+                    )
+                } else {
+                    emptyList()
+                }
+
+                val (tunnel, connectedEndpoint) = connectBestTunnel(
                     protocol = protocol,
-                    endpointIp = endpointIp,
-                    endpointPort = endpointPort,
+                    primaryEndpoint = parsedEndpoint,
+                    backupEndpoints = backupEndpoints,
                     sni = resolvedSni,
                     clientCert = clientCert,
                     privateKey = privateKey,
@@ -248,10 +279,13 @@ class VpnForegroundService : VpnService() {
                 tunOutRef.set(FileOutputStream(pfd.fileDescriptor))
                 startUnderlyingNetworkMonitoring()
 
-                val formattedEndpoint = parsedEndpoint.toString()
+                val formattedEndpoint = connectedEndpoint.toString()
                 val initialPing = tunnel.measurePingMs() ?: 0
                 if (isTearingDown.get() || sessionGeneration.get() != myGeneration) return@launch
 
+                sessionEstablished.set(true)
+                reconnectAttempt = 0
+                forceHardenedTlsRetry = false
                 VpnStateHolder.setConnected(
                     protocol = tunnel.protocolName,
                     endpoint = formattedEndpoint,
@@ -295,17 +329,128 @@ class VpnForegroundService : VpnService() {
             } catch (t: Throwable) {
                 if (sessionGeneration.get() == myGeneration && !isTearingDown.get()) {
                     Log.e(TAG, "Failed to start MASQUE VPN", t)
-                    VpnStateHolder.setError(t.message ?: "MASQUE connection failed")
-                    disconnectAndStop(keepError = true)
+                    if (MasqueHttp2Tunnel.isTlsRecordMacError(t)) {
+                        forceHardenedTlsRetry = true
+                    }
+                    if (reconnectAttempt in 1 until MAX_RECONNECT_ATTEMPTS) {
+                        scheduleAutoReconnect(
+                            endpointOverride = endpointOverride,
+                            protocolOverride = protocolOverride,
+                            lastError = t
+                        )
+                    } else {
+                        VpnStateHolder.setError(MasqueHttp2Tunnel.formatUserFacingError(t))
+                        disconnectAndStop(keepError = true)
+                    }
                 }
             }
         }
     }
 
+    private fun buildBackupEndpoints(
+        primary: AetherEndpoint,
+        scannedEndpoints: List<com.devcop.app.data.ScannedEndpoint>
+    ): List<AetherEndpoint> {
+        val primaryStr = primary.toString()
+        val result = mutableListOf<AetherEndpoint>()
+        val seen = hashSetOf(primaryStr)
+        // Prefer other scanned endpoints first, then well-known Cloudflare MASQUE seed IPs.
+        for (ep in scannedEndpoints) {
+            val parsed = AetherEndpoint.parse(ep.formattedEndpoint()) ?: continue
+            if (seen.add(parsed.toString())) {
+                result.add(parsed)
+            }
+        }
+        for (fallback in DEFAULT_BACKUP_ENDPOINTS) {
+            val parsed = AetherEndpoint.parse(fallback) ?: continue
+            if (seen.add(parsed.toString())) {
+                result.add(parsed)
+            }
+        }
+        return result
+    }
+
+    private suspend fun connectHttp2WithRetry(
+        primaryEndpoint: AetherEndpoint,
+        backupEndpoints: List<AetherEndpoint>,
+        sni: String,
+        clientCert: java.security.cert.X509Certificate,
+        privateKey: java.security.PrivateKey,
+        peerPubKey: java.security.PublicKey?,
+        onPacketReceived: (ByteArray, Int, Int) -> Unit,
+        onDisconnected: (Throwable?) -> Unit,
+        scannedEndpointProtocol: String? = null,
+        explicitH2Only: Boolean = false
+    ): Pair<MasqueTunnel, AetherEndpoint> {
+        var lastError: Throwable? = null
+        var nextPreferChaCha20 = forceHardenedTlsRetry
+
+        for (attempt in 0 until H2_CONNECT_MAX_ATTEMPTS) {
+            if (isTearingDown.get()) {
+                throw lastError ?: IOException("Connection cancelled")
+            }
+            val target = if (attempt == H2_CONNECT_MAX_ATTEMPTS - 1 && backupEndpoints.isNotEmpty()) {
+                backupEndpoints.first()
+            } else {
+                primaryEndpoint
+            }
+            val useTickets = if (attempt == 0) !forceHardenedTlsRetry else false
+            val preferChaCha = nextPreferChaCha20 || attempt == H2_CONNECT_MAX_ATTEMPTS - 1
+
+            val h2 = MasqueHttp2Tunnel(
+                endpointIp = target.host,
+                endpointPort = target.port,
+                clientCertificate = clientCert,
+                clientPrivateKey = privateKey,
+                peerPublicKey = peerPubKey,
+                sni = sni,
+                useSessionTickets = useTickets,
+                preferChaCha20 = preferChaCha,
+                protectSocket = { sock -> protect(sock) }
+            )
+            try {
+                connectingTunnel = h2
+                h2.connect(onPacketReceived, onDisconnected)
+                connectingTunnel = null
+                if (attempt > 0) {
+                    Log.i(TAG, "HTTP/2 MASQUE connected on retry #${attempt + 1} via $target")
+                }
+                return h2 to target
+            } catch (err: Throwable) {
+                connectingTunnel = null
+                lastError = err
+                if (isTearingDown.get()) throw err
+                if (explicitH2Only &&
+                    scannedEndpointProtocol != null &&
+                    scannedEndpointProtocol.contains("HTTP/3") &&
+                    !scannedEndpointProtocol.contains("HTTP/2")
+                ) {
+                    throw IOException("HTTP/2 MASQUE failed on HTTP/3-verified endpoint. Switch Tunnel Protocol to HTTP/3 MASQUE or Auto.", err)
+                }
+                if (MasqueHttp2Tunnel.isTlsRecordMacError(err)) {
+                    nextPreferChaCha20 = true
+                    forceHardenedTlsRetry = true
+                }
+                val isLastAttempt = attempt == H2_CONNECT_MAX_ATTEMPTS - 1
+                if (isLastAttempt || !MasqueHttp2Tunnel.isTransientConnectError(err)) {
+                    throw err
+                }
+                val backoffMs = H2_RETRY_BASE_DELAY_MS * (attempt + 1)
+                Log.w(
+                    TAG,
+                    "HTTP/2 MASQUE attempt ${attempt + 1}/$H2_CONNECT_MAX_ATTEMPTS failed (${err.message}); " +
+                        "retrying in ${backoffMs}ms with fresh TLS handshake"
+                )
+                delay(backoffMs)
+            }
+        }
+        throw lastError ?: IOException("MASQUE HTTP/2 connection failed")
+    }
+
     private suspend fun connectBestTunnel(
         protocol: String,
-        endpointIp: String,
-        endpointPort: Int,
+        primaryEndpoint: AetherEndpoint,
+        backupEndpoints: List<AetherEndpoint>,
         sni: String,
         clientCert: java.security.cert.X509Certificate,
         privateKey: java.security.PrivateKey,
@@ -313,36 +458,27 @@ class VpnForegroundService : VpnService() {
         onPacketReceived: (ByteArray, Int, Int) -> Unit,
         onDisconnected: (Throwable?) -> Unit,
         scannedEndpointProtocol: String? = null
-    ): MasqueTunnel {
+    ): Pair<MasqueTunnel, AetherEndpoint> {
         if (protocol == "HTTP/2 MASQUE") {
-            return try {
-                val h2 = MasqueHttp2Tunnel(
-                    endpointIp = endpointIp,
-                    endpointPort = endpointPort,
-                    clientCertificate = clientCert,
-                    clientPrivateKey = privateKey,
-                    peerPublicKey = peerPubKey,
-                    sni = sni,
-                    protectSocket = { sock -> protect(sock) }
-                )
-                connectingTunnel = h2
-                h2.connect(onPacketReceived, onDisconnected)
-                connectingTunnel = null
-                h2
-            } catch (err: Throwable) {
-                connectingTunnel = null
-                if (scannedEndpointProtocol != null && scannedEndpointProtocol.contains("HTTP/3") && !scannedEndpointProtocol.contains("HTTP/2")) {
-                    throw IOException("HTTP/2 MASQUE failed on HTTP/3-verified endpoint. Switch Tunnel Protocol to HTTP/3 MASQUE or Auto.", err)
-                }
-                throw err
-            }
+            return connectHttp2WithRetry(
+                primaryEndpoint = primaryEndpoint,
+                backupEndpoints = backupEndpoints,
+                sni = sni,
+                clientCert = clientCert,
+                privateKey = privateKey,
+                peerPubKey = peerPubKey,
+                onPacketReceived = onPacketReceived,
+                onDisconnected = onDisconnected,
+                scannedEndpointProtocol = scannedEndpointProtocol,
+                explicitH2Only = true
+            )
         }
 
         if (protocol == "HTTP/3 MASQUE") {
             return try {
                 val h3 = MasqueHttp3Tunnel(
-                    endpointIp = endpointIp,
-                    endpointPort = endpointPort,
+                    endpointIp = primaryEndpoint.host,
+                    endpointPort = primaryEndpoint.port,
                     clientCertificate = clientCert,
                     clientPrivateKey = privateKey,
                     peerPublicKey = peerPubKey,
@@ -352,7 +488,7 @@ class VpnForegroundService : VpnService() {
                 connectingTunnel = h3
                 h3.connect(onPacketReceived, onDisconnected)
                 connectingTunnel = null
-                h3
+                h3 to primaryEndpoint
             } catch (err: Throwable) {
                 connectingTunnel = null
                 if (scannedEndpointProtocol != null && scannedEndpointProtocol.contains("HTTP/2") && !scannedEndpointProtocol.contains("HTTP/3")) {
@@ -362,11 +498,11 @@ class VpnForegroundService : VpnService() {
             }
         }
 
-        // Auto mode ("HTTP/3 & HTTP/2"): try HTTP/3 QUIC first, fall back to HTTP/2 TCP+TLS
+        // Auto mode ("HTTP/3 & HTTP/2"): try HTTP/3 QUIC first, fall back to HTTP/2 TCP+TLS with retry
         return try {
             val h3 = MasqueHttp3Tunnel(
-                endpointIp = endpointIp,
-                endpointPort = endpointPort,
+                endpointIp = primaryEndpoint.host,
+                endpointPort = primaryEndpoint.port,
                 clientCertificate = clientCert,
                 clientPrivateKey = privateKey,
                 peerPublicKey = peerPubKey,
@@ -376,29 +512,23 @@ class VpnForegroundService : VpnService() {
             connectingTunnel = h3
             h3.connect(onPacketReceived, onDisconnected)
             connectingTunnel = null
-            h3
+            h3 to primaryEndpoint
         } catch (h3Error: Throwable) {
             connectingTunnel = null
             if (isTearingDown.get()) throw h3Error
             Log.w(TAG, "HTTP/3 MASQUE failed (${h3Error.message}), falling back to HTTP/2 MASQUE")
-            val h2 = MasqueHttp2Tunnel(
-                endpointIp = endpointIp,
-                endpointPort = endpointPort,
-                clientCertificate = clientCert,
-                clientPrivateKey = privateKey,
-                peerPublicKey = peerPubKey,
+            connectHttp2WithRetry(
+                primaryEndpoint = primaryEndpoint,
+                backupEndpoints = backupEndpoints,
                 sni = sni,
-                protectSocket = { sock -> protect(sock) }
+                clientCert = clientCert,
+                privateKey = privateKey,
+                peerPubKey = peerPubKey,
+                onPacketReceived = onPacketReceived,
+                onDisconnected = onDisconnected,
+                scannedEndpointProtocol = scannedEndpointProtocol,
+                explicitH2Only = false
             )
-            try {
-                connectingTunnel = h2
-                h2.connect(onPacketReceived, onDisconnected)
-                connectingTunnel = null
-                h2
-            } catch (h2Error: Throwable) {
-                connectingTunnel = null
-                throw h2Error
-            }
         }
     }
 
@@ -622,8 +752,21 @@ class VpnForegroundService : VpnService() {
         throw IllegalArgumentException("Invalid MASQUE endpoint '$endpoint': expected canonical IPv4:port or [IPv6]:port")
     }
 
-    private fun disconnectAndStop(keepError: Boolean = false) {
-        val myDisconnectGen = sessionGeneration.incrementAndGet()
+    private fun scheduleAutoReconnect(
+        endpointOverride: String?,
+        protocolOverride: String?,
+        lastError: Throwable?
+    ) {
+        val nextAttempt = ++reconnectAttempt
+        val isBadRecordMac = MasqueHttp2Tunnel.isTlsRecordMacError(lastError)
+        val delayMs = if (isBadRecordMac && nextAttempt == 1) {
+            750L
+        } else {
+            RECONNECT_BASE_DELAY_MS * (1L shl (nextAttempt - 1).coerceAtMost(2))
+        }
+        Log.i(TAG, "Scheduling auto-reconnect attempt $nextAttempt/$MAX_RECONNECT_ATTEMPTS in ${delayMs}ms (${lastError?.message})")
+
+        val prevGen = sessionGeneration.incrementAndGet()
         isTearingDown.set(true)
         val prevConnect = connectJob
         val prevPing = pingJob
@@ -632,7 +775,46 @@ class VpnForegroundService : VpnService() {
         pingJob = null
         handoffJob = null
 
+        val targetDisplay = endpointOverride ?: sessionEndpointOverride ?: DEFAULT_ENDPOINT
+        val protoDisplay = protocolOverride ?: sessionProtocolOverride ?: ""
+        VpnStateHolder.setConnecting(targetDisplay, protoDisplay)
+        updateNotification(
+            title = getString(R.string.app_name),
+            content = "Reconnecting ($nextAttempt/$MAX_RECONNECT_ATTEMPTS)..."
+        )
+
+        reconnectJob?.cancel()
+        reconnectJob = serviceScope.launch {
+            prevHandoff?.cancel()
+            prevPing?.cancel()
+            prevConnect?.cancel()
+            lifecycleMutex.withLock {
+                cleanupTunnelResources()
+                runCatching { prevConnect?.join() }
+            }
+            delay(delayMs)
+            if (sessionGeneration.get() == prevGen) {
+                startTunnelSession(endpointOverride, protocolOverride)
+            }
+        }
+    }
+
+    private fun disconnectAndStop(keepError: Boolean = false) {
+        val myDisconnectGen = sessionGeneration.incrementAndGet()
+        isTearingDown.set(true)
+        reconnectAttempt = 0
+        forceHardenedTlsRetry = false
+        val prevConnect = connectJob
+        val prevPing = pingJob
+        val prevHandoff = handoffJob
+        val prevReconnect = reconnectJob
+        connectJob = null
+        pingJob = null
+        handoffJob = null
+        reconnectJob = null
+
         serviceScope.launch {
+            prevReconnect?.cancel()
             prevHandoff?.cancel()
             prevPing?.cancel()
             prevConnect?.cancel()
@@ -745,6 +927,7 @@ class VpnForegroundService : VpnService() {
         connectJob?.cancel()
         pingJob?.cancel()
         handoffJob?.cancel()
+        reconnectJob?.cancel()
         runCatching {
             val cm = getSystemService(ConnectivityManager::class.java)
             networkCallback?.let { cm?.unregisterNetworkCallback(it) }
@@ -775,10 +958,19 @@ class VpnForegroundService : VpnService() {
         private const val CHANNEL_ID = "devcop_vpn_channel"
         private const val NOTIFICATION_ID = 1001
         private const val DEFAULT_ENDPOINT = "162.159.198.2:443"
+        private val DEFAULT_BACKUP_ENDPOINTS = listOf(
+            "162.159.198.1:443",
+            "162.159.197.2:443",
+            "162.159.197.1:443"
+        )
         private const val METRICS_INTERVAL_MS = 1_000L
         private const val PING_INTERVAL_MS = 20_000L
         private const val SCREEN_OFF_POLL_MS = 5_000L
         private const val HANDOFF_DEBOUNCE_MS = 350L
+        private const val MAX_RECONNECT_ATTEMPTS = 3
+        private const val RECONNECT_BASE_DELAY_MS = 1_500L
+        private const val H2_CONNECT_MAX_ATTEMPTS = 3
+        private const val H2_RETRY_BASE_DELAY_MS = 350L
 
         const val ACTION_CONNECT = "com.devcop.app.action.CONNECT"
         const val ACTION_DISCONNECT = "com.devcop.app.action.DISCONNECT"

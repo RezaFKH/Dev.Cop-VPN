@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -116,13 +117,24 @@ fun SettingsScreen(
 
     var appearanceExpanded by remember { mutableStateOf(true) }
     var scannerConfigExpanded by remember { mutableStateOf(false) }
+    var networkConfigExpanded by remember { mutableStateOf(false) }
     var splitTunnelExpanded by remember { mutableStateOf(false) }
     var showSplitAppsDialog by remember { mutableStateOf(false) }
     var splitSettingsDirtyWhileActive by remember { mutableStateOf(false) }
+    var networkSettingsDirtyWhileActive by remember { mutableStateOf(false) }
+    var mtuInput by remember { mutableStateOf(settings.mtu.toString()) }
+    var mtuError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(settings.mtu) {
+        if (!mtuError && mtuInput != settings.mtu.toString()) {
+            mtuInput = settings.mtu.toString()
+        }
+    }
 
     LaunchedEffect(isVpnActive) {
         if (!isVpnActive) {
             splitSettingsDirtyWhileActive = false
+            networkSettingsDirtyWhileActive = false
         }
     }
 
@@ -714,7 +726,237 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Section: Split Tunneling
+            // 3. Section: Tunnel & Network (MTU & IPv6)
+            item {
+                val mtuPresets = listOf(1280, 1360, 1420, 1500)
+                val ipv6Summary = if (settings.enableIPv6) "IPv6 On" else "IPv4 Only"
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { networkConfigExpanded = !networkConfigExpanded }
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Tune,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = strings.networkConfigTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "MTU ${settings.mtu} • $ipv6Summary",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            IconButton(onClick = { networkConfigExpanded = !networkConfigExpanded }) {
+                                Icon(
+                                    imageVector = if (networkConfigExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = "Toggle Tunnel & Network"
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = networkConfigExpanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                // MTU Size
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = strings.mtuLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        mtuPresets.forEach { preset ->
+                                            FilterChip(
+                                                selected = !mtuError && settings.mtu == preset,
+                                                onClick = {
+                                                    mtuInput = preset.toString()
+                                                    mtuError = false
+                                                    if (isVpnActive && settings.mtu != preset) {
+                                                        networkSettingsDirtyWhileActive = true
+                                                    }
+                                                    onUpdateSettings(settings.copy(mtu = preset))
+                                                },
+                                                label = { Text(preset.toString()) },
+                                                modifier = Modifier.testTag("settings_chip_mtu_$preset")
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = mtuInput,
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter(Char::isDigit).take(4)
+                                            mtuInput = digits
+                                            val parsed = digits.toIntOrNull()
+                                            if (parsed != null && parsed in 1280..1500) {
+                                                mtuError = false
+                                                if (isVpnActive && settings.mtu != parsed) {
+                                                    networkSettingsDirtyWhileActive = true
+                                                }
+                                                onUpdateSettings(settings.copy(mtu = parsed))
+                                            } else {
+                                                mtuError = true
+                                            }
+                                        },
+                                        singleLine = true,
+                                        isError = mtuError,
+                                        label = { Text(strings.mtuLabel) },
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Number,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        supportingText = {
+                                            Text(if (mtuError) strings.mtuInvalid else strings.mtuHint)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("input_mtu")
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                                // IPv6 Routing Toggle
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.ipv6RoutingLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = strings.ipv6RoutingHint,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = settings.enableIPv6,
+                                        onCheckedChange = { checked ->
+                                            if (isVpnActive && settings.enableIPv6 != checked) {
+                                                networkSettingsDirtyWhileActive = true
+                                            }
+                                            onUpdateSettings(settings.copy(enableIPv6 = checked))
+                                        },
+                                        modifier = Modifier.testTag("switch_enable_ipv6")
+                                    )
+                                }
+
+                                if (isVpnActive && networkSettingsDirtyWhileActive) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Info,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = strings.networkReconnectNotice,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            TextButton(
+                                                onClick = {
+                                                    networkSettingsDirtyWhileActive = false
+                                                    onReconnectVpn()
+                                                },
+                                                modifier = Modifier.testTag("btn_reconnect_network")
+                                            ) {
+                                                Text(
+                                                    text = strings.splitTunnelReconnectButton,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Section: Split Tunneling
             item {
                 val activeMode = SplitTunnelConfig.normalizeMode(settings.splitTunnelMode)
                 val appCount = settings.splitTunnelApps.size

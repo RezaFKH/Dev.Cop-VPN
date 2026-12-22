@@ -21,13 +21,30 @@ class MasqueStorage(private val context: Context) {
     fun loadAccount(): MasqueAccount? {
         return runCatching {
             if (!accountFile.exists()) return null
-            json.decodeFromString<MasqueAccount>(accountFile.readText())
+            val raw = accountFile.readText()
+            if (raw.isBlank()) return null
+            if (SecureAccountCipher.isEncrypted(raw)) {
+                val decrypted = SecureAccountCipher.decrypt(raw)
+                json.decodeFromString<MasqueAccount>(decrypted)
+            } else {
+                val legacy = json.decodeFromString<MasqueAccount>(raw)
+                // Migrate legacy plaintext credentials to Android Keystore-encrypted storage
+                runCatching { saveAccount(legacy) }
+                legacy
+            }
         }.getOrNull()
     }
 
     @Synchronized
     fun saveAccount(account: MasqueAccount) {
-        accountFile.writeText(json.encodeToString(account))
+        val plaintext = json.encodeToString(account)
+        val encrypted = SecureAccountCipher.encrypt(plaintext)
+        val tmpFile = File(context.filesDir, "masque_account.json.tmp")
+        tmpFile.writeText(encrypted)
+        if (!tmpFile.renameTo(accountFile)) {
+            accountFile.writeText(encrypted)
+            runCatching { tmpFile.delete() }
+        }
     }
 
     @Synchronized

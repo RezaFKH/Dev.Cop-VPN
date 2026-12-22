@@ -31,27 +31,36 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +70,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,6 +98,13 @@ import com.devcop.app.ui.theme.getStrings
 private const val TRANSPORT_H2 = "HTTP/2 MASQUE"
 private const val TRANSPORT_H3 = "HTTP/3 MASQUE"
 
+private enum class EndpointFilter {
+    ALL,
+    FAVORITES,
+    HTTP2,
+    HTTP3
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EndpointScannerScreen(
@@ -104,16 +122,51 @@ fun EndpointScannerScreen(
     errorMessage: String?,
     language: String,
     tunnelProtocol: String = ProtocolConflictResolver.TUNNEL_AUTO,
+    probingEndpointKey: String? = null,
     onSwitchTunnelProtocol: (String) -> Unit = {},
     onStartScan: () -> Unit,
     onCancelScan: () -> Unit,
-    onSelectEndpoint: (ScannedEndpoint) -> Unit
+    onSelectEndpoint: (ScannedEndpoint) -> Unit,
+    onToggleFavorite: (ScannedEndpoint) -> Unit = {},
+    onAddCustomEndpoint: (address: String, port: String, protocol: String) -> String? = { _, _, _ -> null },
+    onRemoveEndpoint: (ScannedEndpoint) -> Unit = {},
+    onRepingEndpoint: (ScannedEndpoint) -> Unit = {},
+    onDismissError: () -> Unit = {}
 ) {
     val strings = getStrings(language)
     val clipboard = LocalClipboardManager.current
     val activeScanMode = ScanMode.parse(scanMode)
     val activeIpScan = IpScan.parse(scanIpVersion)
     var toolsExpanded by remember { mutableStateOf(false) }
+    var activeFilter by remember { mutableStateOf(EndpointFilter.ALL) }
+    var showAddDialog by remember { mutableStateOf(false) }
+
+    val filteredEndpoints = remember(endpoints, activeFilter) {
+        when (activeFilter) {
+            EndpointFilter.ALL -> endpoints
+            EndpointFilter.FAVORITES -> endpoints.filter { it.isFavorite }
+            EndpointFilter.HTTP2 -> endpoints.filter { it.protocol.contains("HTTP/2") }
+            EndpointFilter.HTTP3 -> endpoints.filter { it.protocol.contains("HTTP/3") }
+        }
+    }
+
+    if (showAddDialog) {
+        AddCustomEndpointDialog(
+            strings = strings,
+            onDismiss = { showAddDialog = false },
+            onAdd = { addr, port, proto ->
+                val errCode = onAddCustomEndpoint(addr, port, proto)
+                if (errCode == null) {
+                    showAddDialog = false
+                    null
+                } else if (errCode == "duplicate") {
+                    strings.endpointAlreadyExists
+                } else {
+                    strings.endpointInvalid
+                }
+            }
+        )
+    }
 
     val preferredPeer = AetherEndpoint.of(scanAddress, scanPort)?.toString()
     val preferredPeerValidOrBlank = scanAddress.isBlank() || preferredPeer != null
@@ -192,16 +245,23 @@ fun EndpointScannerScreen(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    Surface(
-                        shape = RoundedCornerShape(50.dp),
-                        color = if (endpoints.isNotEmpty()) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                    FilledTonalButton(
+                        onClick = { showAddDialog = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 40.dp)
+                            .testTag("btn_add_custom_endpoint")
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "${endpoints.size} found",
-                            color = if (endpoints.isNotEmpty()) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            text = strings.addEndpointButton.substringBefore(" "),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -315,7 +375,7 @@ fun EndpointScannerScreen(
                                         )
                                     }
                                 }
-                                if (activeSelectedEp != null) {
+                                if (activeSelectedEp != null && activeSelectedEp.pingMs > 0) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
                                         color = if (activeSelectedEp.pingMs < 100) Color(0xFF10B981).copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant,
@@ -585,17 +645,23 @@ fun EndpointScannerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = errorMessage,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
+                            IconButton(onClick = onDismissError) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -627,7 +693,7 @@ fun EndpointScannerScreen(
                             color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
                             Text(
-                                text = "${endpoints.size}",
+                                text = formatLocalized(language, strings.endpointsFoundFormat, filteredEndpoints.size),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -638,7 +704,7 @@ fun EndpointScannerScreen(
                         }
                     }
 
-                    if (endpoints.isNotEmpty()) {
+                    if (filteredEndpoints.isNotEmpty()) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = strings.sortedByLatency,
@@ -646,6 +712,43 @@ fun EndpointScannerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false
+                        )
+                    }
+                }
+            }
+
+            // Filter Chips
+            if (endpoints.isNotEmpty()) {
+                item {
+                    val favCount = endpoints.count { it.isFavorite }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = activeFilter == EndpointFilter.ALL,
+                            onClick = { activeFilter = EndpointFilter.ALL },
+                            label = { Text(strings.endpointFilterAll) },
+                            modifier = Modifier.testTag("filter_endpoints_all")
+                        )
+                        FilterChip(
+                            selected = activeFilter == EndpointFilter.FAVORITES,
+                            onClick = { activeFilter = EndpointFilter.FAVORITES },
+                            label = { Text(if (favCount > 0) "${strings.endpointFilterFavorites} ($favCount)" else strings.endpointFilterFavorites) },
+                            modifier = Modifier.testTag("filter_endpoints_favorites")
+                        )
+                        FilterChip(
+                            selected = activeFilter == EndpointFilter.HTTP2,
+                            onClick = { activeFilter = EndpointFilter.HTTP2 },
+                            label = { Text(strings.endpointFilterH2) },
+                            modifier = Modifier.testTag("filter_endpoints_h2")
+                        )
+                        FilterChip(
+                            selected = activeFilter == EndpointFilter.HTTP3,
+                            onClick = { activeFilter = EndpointFilter.HTTP3 },
+                            label = { Text(strings.endpointFilterH3) },
+                            modifier = Modifier.testTag("filter_endpoints_h3")
                         )
                     }
                 }
@@ -699,20 +802,44 @@ fun EndpointScannerScreen(
                 }
             }
 
+            // Empty filter state
+            if (endpoints.isNotEmpty() && filteredEndpoints.isEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                    ) {
+                        Text(
+                            text = strings.noMatchingEndpoints,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(20.dp)
+                        )
+                    }
+                }
+            }
+
             // Discovered Endpoints Items
             items(
-                items = endpoints,
-                key = { "${it.formattedEndpoint()}_${it.protocol}" }
+                items = filteredEndpoints,
+                key = { it.formattedEndpoint() }
             ) { ep ->
                 val epString = ep.formattedEndpoint()
                 val isSelected = selectedEndpoint == epString
+                val isProbingThis = probingEndpointKey == epString
 
                 val pingColor = when {
+                    ep.pingMs <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
                     ep.pingMs < 100 -> Color(0xFF10B981)
                     ep.pingMs < 200 -> Color(0xFFF59E0B)
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 val pingBg = when {
+                    ep.pingMs <= 0 -> MaterialTheme.colorScheme.surfaceVariant
                     ep.pingMs < 100 -> Color(0xFF10B981).copy(alpha = 0.15f)
                     ep.pingMs < 200 -> Color(0xFFF59E0B).copy(alpha = 0.15f)
                     else -> MaterialTheme.colorScheme.surfaceVariant
@@ -740,11 +867,13 @@ fun EndpointScannerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -784,7 +913,7 @@ fun EndpointScannerScreen(
                                 color = pingBg
                             ) {
                                 Text(
-                                    text = "${ep.pingMs} ms",
+                                    text = if (ep.pingMs > 0) "${ep.pingMs} ms" else "-- ms",
                                     color = pingColor,
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 13.sp,
@@ -802,7 +931,7 @@ fun EndpointScannerScreen(
                         ) {
                             FlowRow(
                                 modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Surface(
@@ -821,44 +950,81 @@ fun EndpointScannerScreen(
                                     )
                                 }
 
-                                Text(
-                                    text = "Loss: ${ep.packetLoss.toInt()}% • Est: ${ep.speedMbps} Mbps",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.align(Alignment.CenterVertically)
-                                )
+                                if (ep.isCustom) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f),
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    ) {
+                                        Text(
+                                            text = "Custom",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+
+                                if (ep.pingMs > 0) {
+                                    Text(
+                                        text = "Loss: ${ep.packetLoss.toInt()}% • Est: ${ep.speedMbps} Mbps",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                }
                             }
 
-                            if (isSelected) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = strings.selected,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            } else if (ep.isOptimal) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onRepingEndpoint(ep) },
+                                    enabled = probingEndpointKey == null && !isScanning,
+                                    modifier = Modifier.testTag("btn_reping_${ep.ipAddress}_${ep.port}")
+                                ) {
+                                    if (isProbingThis) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Speed,
+                                            contentDescription = strings.repingEndpoint,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { onToggleFavorite(ep) },
+                                    modifier = Modifier.testTag("btn_fav_${ep.ipAddress}_${ep.port}")
+                                ) {
                                     Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(14.dp)
+                                        imageVector = if (ep.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
+                                        contentDescription = strings.favoriteEndpoint,
+                                        tint = if (ep.isFavorite) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Text(
-                                        text = strings.optimal,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                }
+
+                                if (ep.isCustom || !isSelected) {
+                                    IconButton(
+                                        onClick = { onRemoveEndpoint(ep) },
+                                        modifier = Modifier.testTag("btn_remove_${ep.ipAddress}_${ep.port}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = strings.removeEndpoint,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1071,4 +1237,106 @@ private fun buildScanCommand(scanMode: String, ip: String, transport: String, sn
     }
     val peerFlag = if (peer.isNotBlank()) " --peer $peer" else ""
     return "aether --bind 127.0.0.1:10819 --protocol masque --scan $scanMode --ip $ip --masque-sni ${sni.trim()} $transportFlag$peerFlag"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddCustomEndpointDialog(
+    strings: com.devcop.app.ui.theme.AppStrings,
+    onDismiss: () -> Unit,
+    onAdd: (address: String, port: String, protocol: String) -> String?
+) {
+    var address by remember { mutableStateOf("") }
+    var port by remember { mutableStateOf("443") }
+    var protocol by remember { mutableStateOf("HTTP/3 & HTTP/2") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("dialog_add_custom_endpoint"),
+        title = {
+            Text(
+                text = strings.addEndpointTitle,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = {
+                        address = it
+                        errorText = null
+                    },
+                    label = { Text(strings.endpointAddressLabel) },
+                    singleLine = true,
+                    isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                        autoCorrectEnabled = false
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_custom_endpoint_address")
+                )
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { raw ->
+                        port = raw.filter(Char::isDigit).take(5)
+                        errorText = null
+                    },
+                    label = { Text(strings.endpointPortLabel) },
+                    singleLine = true,
+                    isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_custom_endpoint_port")
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = strings.endpointProtocolLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("HTTP/3 & HTTP/2", "HTTP/3", "HTTP/2").forEach { option ->
+                            FilterChip(
+                                selected = protocol == option,
+                                onClick = { protocol = option },
+                                label = { Text(option) }
+                            )
+                        }
+                    }
+                }
+                if (errorText != null) {
+                    Text(
+                        text = errorText.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { errorText = onAdd(address, port, protocol) },
+                modifier = Modifier.testTag("btn_confirm_add_endpoint")
+            ) {
+                Text(strings.addEndpointButton)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.scanCancel)
+            }
+        }
+    )
 }
