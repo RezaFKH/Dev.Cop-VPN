@@ -31,6 +31,7 @@ import com.devcop.app.masque.MasqueHttp3Tunnel
 import com.devcop.app.masque.MasqueRegistrar
 import com.devcop.app.masque.MasqueTlsConfig
 import com.devcop.app.masque.MasqueTunnel
+import com.devcop.app.masque.Nat64Config
 import com.devcop.app.masque.SplitTunnelConfig
 import com.devcop.app.masque.TunAppFilterPlan
 import kotlinx.coroutines.CancellationException
@@ -254,6 +255,8 @@ class VpnForegroundService : VpnService() {
                     primaryEndpoint = parsedEndpoint,
                     backupEndpoints = backupEndpoints,
                     sni = resolvedSni,
+                    nat64Enabled = settings.nat64Enabled,
+                    nat64Prefix = settings.nat64Prefix,
                     clientCert = clientCert,
                     privateKey = privateKey,
                     peerPubKey = peerPubKey,
@@ -374,6 +377,8 @@ class VpnForegroundService : VpnService() {
         primaryEndpoint: AetherEndpoint,
         backupEndpoints: List<AetherEndpoint>,
         sni: String,
+        nat64Enabled: Boolean,
+        nat64Prefix: String,
         clientCert: java.security.cert.X509Certificate,
         privateKey: java.security.PrivateKey,
         peerPubKey: java.security.PublicKey?,
@@ -394,11 +399,12 @@ class VpnForegroundService : VpnService() {
             } else {
                 primaryEndpoint
             }
+            val connectHost = Nat64Config.synthesizeAddress(target.host, nat64Enabled, nat64Prefix)
             val useTickets = if (attempt == 0) !forceHardenedTlsRetry else false
             val preferChaCha = nextPreferChaCha20 || attempt == H2_CONNECT_MAX_ATTEMPTS - 1
 
             val h2 = MasqueHttp2Tunnel(
-                endpointIp = target.host,
+                endpointIp = connectHost,
                 endpointPort = target.port,
                 clientCertificate = clientCert,
                 clientPrivateKey = privateKey,
@@ -452,6 +458,8 @@ class VpnForegroundService : VpnService() {
         primaryEndpoint: AetherEndpoint,
         backupEndpoints: List<AetherEndpoint>,
         sni: String,
+        nat64Enabled: Boolean,
+        nat64Prefix: String,
         clientCert: java.security.cert.X509Certificate,
         privateKey: java.security.PrivateKey,
         peerPubKey: java.security.PublicKey?,
@@ -464,6 +472,8 @@ class VpnForegroundService : VpnService() {
                 primaryEndpoint = primaryEndpoint,
                 backupEndpoints = backupEndpoints,
                 sni = sni,
+                nat64Enabled = nat64Enabled,
+                nat64Prefix = nat64Prefix,
                 clientCert = clientCert,
                 privateKey = privateKey,
                 peerPubKey = peerPubKey,
@@ -474,10 +484,12 @@ class VpnForegroundService : VpnService() {
             )
         }
 
+        val h3ConnectHost = Nat64Config.synthesizeAddress(primaryEndpoint.host, nat64Enabled, nat64Prefix)
+
         if (protocol == "HTTP/3 MASQUE") {
             return try {
                 val h3 = MasqueHttp3Tunnel(
-                    endpointIp = primaryEndpoint.host,
+                    endpointIp = h3ConnectHost,
                     endpointPort = primaryEndpoint.port,
                     clientCertificate = clientCert,
                     clientPrivateKey = privateKey,
@@ -501,7 +513,7 @@ class VpnForegroundService : VpnService() {
         // Auto mode ("HTTP/3 & HTTP/2"): try HTTP/3 QUIC first, fall back to HTTP/2 TCP+TLS with retry
         return try {
             val h3 = MasqueHttp3Tunnel(
-                endpointIp = primaryEndpoint.host,
+                endpointIp = h3ConnectHost,
                 endpointPort = primaryEndpoint.port,
                 clientCertificate = clientCert,
                 clientPrivateKey = privateKey,
@@ -521,6 +533,8 @@ class VpnForegroundService : VpnService() {
                 primaryEndpoint = primaryEndpoint,
                 backupEndpoints = backupEndpoints,
                 sni = sni,
+                nat64Enabled = nat64Enabled,
+                nat64Prefix = nat64Prefix,
                 clientCert = clientCert,
                 privateKey = privateKey,
                 peerPubKey = peerPubKey,

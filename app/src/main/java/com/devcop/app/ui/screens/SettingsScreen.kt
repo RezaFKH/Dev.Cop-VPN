@@ -82,6 +82,7 @@ import com.devcop.app.data.VpnSettings
 import com.devcop.app.masque.AetherEndpoint
 import com.devcop.app.masque.IpScan
 import com.devcop.app.masque.MasqueTlsConfig
+import com.devcop.app.masque.Nat64Config
 import com.devcop.app.masque.ScanMode
 import com.devcop.app.masque.SplitTunnelConfig
 import com.devcop.app.ui.dialogs.SplitTunnelAppsDialog
@@ -124,10 +125,18 @@ fun SettingsScreen(
     var networkSettingsDirtyWhileActive by remember { mutableStateOf(false) }
     var mtuInput by remember { mutableStateOf(settings.mtu.toString()) }
     var mtuError by remember { mutableStateOf(false) }
+    var nat64Input by remember { mutableStateOf(settings.nat64Prefix) }
+    var nat64Error by remember { mutableStateOf(false) }
 
     LaunchedEffect(settings.mtu) {
         if (!mtuError && mtuInput != settings.mtu.toString()) {
             mtuInput = settings.mtu.toString()
+        }
+    }
+
+    LaunchedEffect(settings.nat64Prefix) {
+        if (!nat64Error && nat64Input != settings.nat64Prefix) {
+            nat64Input = settings.nat64Prefix
         }
     }
 
@@ -730,6 +739,7 @@ fun SettingsScreen(
             item {
                 val mtuPresets = listOf(1280, 1360, 1420, 1500)
                 val ipv6Summary = if (settings.enableIPv6) "IPv6 On" else "IPv4 Only"
+                val nat64Summary = if (settings.nat64Enabled) " • NAT64" else ""
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -773,7 +783,7 @@ fun SettingsScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "MTU ${settings.mtu} • $ipv6Summary",
+                                        text = "MTU ${settings.mtu} • $ipv6Summary$nat64Summary",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -900,6 +910,144 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.testTag("switch_enable_ipv6")
                                     )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                                // NAT64 for MASQUE
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp)
+                                        ) {
+                                            Text(
+                                                text = strings.nat64Title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = strings.nat64Hint,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = settings.nat64Enabled,
+                                            onCheckedChange = { checked ->
+                                                if (isVpnActive && settings.nat64Enabled != checked) {
+                                                    networkSettingsDirtyWhileActive = true
+                                                }
+                                                val safePrefix = Nat64Config.normalizePrefix(settings.nat64Prefix)
+                                                    ?: Nat64Config.WELL_KNOWN_PREFIX
+                                                onUpdateSettings(
+                                                    settings.copy(
+                                                        nat64Enabled = checked,
+                                                        nat64Prefix = safePrefix
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("switch_nat64_enabled")
+                                        )
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = settings.nat64Enabled,
+                                        enter = expandVertically() + fadeIn(),
+                                        exit = shrinkVertically() + fadeOut()
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FlowRow(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Nat64Config.PRESET_PREFIXES.forEach { preset ->
+                                                    FilterChip(
+                                                        selected = !nat64Error && settings.nat64Prefix == preset,
+                                                        onClick = {
+                                                            nat64Input = preset
+                                                            nat64Error = false
+                                                            if (isVpnActive && settings.nat64Prefix != preset) {
+                                                                networkSettingsDirtyWhileActive = true
+                                                            }
+                                                            onUpdateSettings(settings.copy(nat64Prefix = preset))
+                                                        },
+                                                        label = { Text(preset, maxLines = 1, softWrap = false) },
+                                                        modifier = Modifier.testTag("settings_chip_nat64_$preset")
+                                                    )
+                                                }
+                                            }
+
+                                            val previewTarget = Nat64Config.previewSynthesis(nat64Input)
+                                            OutlinedTextField(
+                                                value = nat64Input,
+                                                onValueChange = { raw ->
+                                                    nat64Input = raw
+                                                    val normalized = Nat64Config.normalizePrefix(raw)
+                                                    if (normalized != null) {
+                                                        nat64Error = false
+                                                        if (isVpnActive && settings.nat64Prefix != normalized) {
+                                                            networkSettingsDirtyWhileActive = true
+                                                        }
+                                                        onUpdateSettings(settings.copy(nat64Prefix = normalized))
+                                                    } else {
+                                                        nat64Error = true
+                                                    }
+                                                },
+                                                singleLine = true,
+                                                isError = nat64Error,
+                                                label = { Text(strings.nat64PrefixLabel) },
+                                                keyboardOptions = KeyboardOptions(
+                                                    keyboardType = KeyboardType.Ascii,
+                                                    imeAction = ImeAction.Done,
+                                                    autoCorrectEnabled = false
+                                                ),
+                                                supportingText = {
+                                                    if (nat64Error || previewTarget == null) {
+                                                        Text(strings.nat64PrefixInvalid)
+                                                    } else {
+                                                        Text(
+                                                            formatLocalized(
+                                                                settings.language,
+                                                                strings.nat64PreviewFormat,
+                                                                Nat64Config.PREVIEW_IPV4,
+                                                                previewTarget
+                                                            )
+                                                        )
+                                                    }
+                                                },
+                                                trailingIcon = {
+                                                    if (nat64Input != Nat64Config.WELL_KNOWN_PREFIX) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                nat64Input = Nat64Config.WELL_KNOWN_PREFIX
+                                                                nat64Error = false
+                                                                if (isVpnActive && settings.nat64Prefix != Nat64Config.WELL_KNOWN_PREFIX) {
+                                                                    networkSettingsDirtyWhileActive = true
+                                                                }
+                                                                onUpdateSettings(settings.copy(nat64Prefix = Nat64Config.WELL_KNOWN_PREFIX))
+                                                            },
+                                                            modifier = Modifier.testTag("btn_reset_nat64_prefix")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Clear,
+                                                                contentDescription = strings.resetDefault
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("input_nat64_prefix")
+                                            )
+                                        }
+                                    }
                                 }
 
                                 if (isVpnActive && networkSettingsDirtyWhileActive) {

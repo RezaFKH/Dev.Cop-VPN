@@ -2,6 +2,7 @@ package com.devcop.app.data
 
 import com.devcop.app.masque.AetherEndpoint
 import com.devcop.app.masque.MasqueTlsConfig
+import com.devcop.app.masque.Nat64Config
 import com.devcop.app.masque.SplitTunnelConfig
 import kotlinx.serialization.Serializable
 
@@ -53,6 +54,8 @@ data class VpnSettings(
     val protocolVersion: String = "HTTP/3 & HTTP/2", // "HTTP/3 MASQUE", "HTTP/2 MASQUE", "HTTP/3 & HTTP/2"
     val mtu: Int = 1280,
     val enableIPv6: Boolean = true,
+    val nat64Enabled: Boolean = false,
+    val nat64Prefix: String = Nat64Config.WELL_KNOWN_PREFIX,
     val masqueSni: String = MasqueTlsConfig.DEFAULT_MASQUE_SNI,
     val scanMode: String = "balanced",        // "turbo", "balanced", "verified", "thorough", "ironclad"
     val scanIpVersion: String = "both",       // "v4", "v6", "both"

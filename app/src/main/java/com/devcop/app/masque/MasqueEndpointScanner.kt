@@ -97,6 +97,8 @@ object MasqueEndpointScanner {
         account: MasqueAccount? = null,
         avoidIps: Set<String> = emptySet(),
         preferredPeer: String? = null,
+        nat64Enabled: Boolean = false,
+        nat64Prefix: String = Nat64Config.WELL_KNOWN_PREFIX,
         onProgress: ((ScanProgress) -> Unit)? = null,
         onCandidateResult: ((String, ScannedEndpoint?) -> Unit)? = null,
         onCandidateError: ((String, String, String) -> Unit)? = null
@@ -162,6 +164,8 @@ object MasqueEndpointScanner {
                         timeoutMs = strategy.perProbeTimeoutMs,
                         sharedCallbackExec = sharedCallbackExec,
                         sharedDatagramExec = sharedDatagramExec,
+                        nat64Enabled = nat64Enabled,
+                        nat64Prefix = nat64Prefix,
                         onCandidateError = onCandidateError
                     )
                     onCandidateResult?.invoke(AetherEndpoint.formatHostPort(ip, port), verified)
@@ -246,7 +250,9 @@ object MasqueEndpointScanner {
         protocolVersion: String,
         sni: String = MasqueTlsConfig.DEFAULT_MASQUE_SNI,
         account: MasqueAccount? = null,
-        timeoutMs: Long = 5_000L
+        timeoutMs: Long = 5_000L,
+        nat64Enabled: Boolean = false,
+        nat64Prefix: String = Nat64Config.WELL_KNOWN_PREFIX
     ): ScannedEndpoint? = withContext(Dispatchers.IO) {
         val resolvedSni = MasqueTlsConfig.masqueSniOrDefault(sni)
         val identity = resolveProbeIdentity(account)
@@ -268,7 +274,9 @@ object MasqueEndpointScanner {
                 ironclad = false,
                 timeoutMs = timeoutMs,
                 sharedCallbackExec = callbackExec,
-                sharedDatagramExec = datagramExec
+                sharedDatagramExec = datagramExec,
+                nat64Enabled = nat64Enabled,
+                nat64Prefix = nat64Prefix
             )
         } finally {
             runCatching { callbackExec?.shutdownNow() }
@@ -328,27 +336,29 @@ object MasqueEndpointScanner {
         timeoutMs: Long,
         sharedCallbackExec: ExecutorService?,
         sharedDatagramExec: ExecutorService?,
+        nat64Enabled: Boolean = false,
+        nat64Prefix: String = Nat64Config.WELL_KNOWN_PREFIX,
         onCandidateError: ((String, String, String) -> Unit)? = null
     ): ScannedEndpoint? {
         return when (protocolVersion) {
             "HTTP/2 MASQUE" -> verifyOverProtocol(
                 ip, port, useHttp3 = false, sni, clientCert, privateKey, peerPublicKey,
                 localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
-                onCandidateError
+                nat64Enabled, nat64Prefix, onCandidateError
             )
             "HTTP/3 MASQUE" -> verifyOverProtocol(
                 ip, port, useHttp3 = true, sni, clientCert, privateKey, peerPublicKey,
                 localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
-                onCandidateError
+                nat64Enabled, nat64Prefix, onCandidateError
             )
             else -> verifyOverProtocol(
                 ip, port, useHttp3 = true, sni, clientCert, privateKey, peerPublicKey,
                 localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
-                onCandidateError
+                nat64Enabled, nat64Prefix, onCandidateError
             ) ?: verifyOverProtocol(
                 ip, port, useHttp3 = false, sni, clientCert, privateKey, peerPublicKey,
                 localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec,
-                onCandidateError
+                nat64Enabled, nat64Prefix, onCandidateError
             )
         }
     }
@@ -367,12 +377,15 @@ object MasqueEndpointScanner {
         timeoutMs: Long,
         sharedCallbackExec: ExecutorService?,
         sharedDatagramExec: ExecutorService?,
+        nat64Enabled: Boolean = false,
+        nat64Prefix: String = Nat64Config.WELL_KNOWN_PREFIX,
         onCandidateError: ((String, String, String) -> Unit)? = null
     ): ScannedEndpoint? {
+        val connectIp = Nat64Config.synthesizeAddress(ip, nat64Enabled, nat64Prefix)
         val packetChannel = Channel<ByteArray>(capacity = 32)
         val tunnel: MasqueTunnel = if (useHttp3) {
             MasqueHttp3Tunnel(
-                endpointIp = ip,
+                endpointIp = connectIp,
                 endpointPort = port,
                 clientCertificate = clientCert,
                 clientPrivateKey = privateKey,
@@ -385,7 +398,7 @@ object MasqueEndpointScanner {
             )
         } else {
             MasqueHttp2Tunnel(
-                endpointIp = ip,
+                endpointIp = connectIp,
                 endpointPort = port,
                 clientCertificate = clientCert,
                 clientPrivateKey = privateKey,

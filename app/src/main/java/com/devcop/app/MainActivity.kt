@@ -157,6 +157,7 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
     val probingEndpointKey by viewModel.probingEndpointKey.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val protocolConflict by viewModel.protocolConflict.collectAsStateWithLifecycle()
+    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
 
     val strings = getStrings(settings.language)
 
@@ -285,7 +286,15 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
                         onReconnectVpn = proceedWithVpnConsent,
                         onUpdateSettings = { newSettings -> viewModel.updateSettings(newSettings) }
                     )
-                    4 -> AboutScreen(language = settings.language)
+                    4 -> AboutScreen(
+                        language = settings.language,
+                        updateState = updateState,
+                        onCheckForUpdate = { viewModel.checkForUpdate() },
+                        onStartUpdateDownload = { info -> viewModel.startUpdateDownload(info) },
+                        onCancelUpdateDownload = { viewModel.cancelUpdateDownload() },
+                        onDismissUpdateDialog = { viewModel.dismissUpdateDialog() },
+                        onRefreshInstallPermission = { viewModel.refreshInstallPermissionState() }
+                    )
                 }
             }
         }

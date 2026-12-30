@@ -18,6 +18,10 @@ import com.devcop.app.masque.ScanMode
 import com.devcop.app.service.VpnConnectionState
 import com.devcop.app.service.VpnForegroundService
 import com.devcop.app.service.VpnStateHolder
+import com.devcop.app.update.AppUpdateInfo
+import com.devcop.app.update.AppUpdateManager
+import com.devcop.app.update.UpdateCheckResult
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -36,6 +40,28 @@ data class TrafficStats(
     val downloadMB: Double,
     val uploadMB: Double
 )
+
+sealed interface AppUpdateState {
+    data object Idle : AppUpdateState
+    data object Checking : AppUpdateState
+    data class UpToDate(val currentVersion: String) : AppUpdateState
+    data class Available(val info: AppUpdateInfo) : AppUpdateState
+    data class Downloading(
+        val info: AppUpdateInfo,
+        val bytesDownloaded: Long,
+        val totalBytes: Long,
+        val progress: Float?
+    ) : AppUpdateState
+    data class ReadyToInstall(
+        val info: AppUpdateInfo,
+        val apkFile: File,
+        val needsPermission: Boolean
+    ) : AppUpdateState
+    data class Error(
+        val message: String,
+        val retryInfo: AppUpdateInfo? = null
+    ) : AppUpdateState
+}
 
 class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -116,6 +142,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _settings = MutableStateFlow(storage.loadSettings())
     val settings: StateFlow<VpnSettings> = _settings.asStateFlow()
+
+    private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
+    private var updateJob: Job? = null
 
     val protocolConflict: StateFlow<ProtocolConflict?> = combine(
         _settings,
@@ -254,7 +284,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             _scanLog.value = emptyList()
             val currentSettings = _settings.value
             val preferredPeer = AetherEndpoint.of(currentSettings.scanAddress, currentSettings.scanPort)?.toString()
-            appendScanLog("Starting Aether MASQUE scan: ${currentSettings.scanMode}, ${currentSettings.scanIpVersion}, ${currentSettings.scanTransport}, ${preferredPeer ?: "no preferred peer"}")
+            val nat64Suffix = if (currentSettings.nat64Enabled) ", nat64=${currentSettings.nat64Prefix}" else ""
+            appendScanLog("Starting Aether MASQUE scan: ${currentSettings.scanMode}, ${currentSettings.scanIpVersion}, ${currentSettings.scanTransport}, ${preferredPeer ?: "no preferred peer"}$nat64Suffix")
             val loggedFailureKeys = java.util.Collections.synchronizedSet(HashSet<String>())
             try {
                 val results = MasqueEndpointScanner.scan(
@@ -265,6 +296,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     team = currentSettings.zeroTrustScan,
                     account = storage.loadAccount(),
                     preferredPeer = preferredPeer,
+                    nat64Enabled = currentSettings.nat64Enabled,
+                    nat64Prefix = currentSettings.nat64Prefix,
                     onProgress = { progress ->
                         _scanProgress.value = progress
                         if (progress.probed % 32 == 0) {
@@ -402,7 +435,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     port = endpoint.port,
                     protocolVersion = probeProto,
                     sni = _settings.value.masqueSni,
-                    account = storage.loadAccount()
+                    account = storage.loadAccount(),
+                    nat64Enabled = _settings.value.nat64Enabled,
+                    nat64Prefix = _settings.value.nat64Prefix
                 )
                 if (probed != null) {
                     val updated = sortEndpoints(
@@ -438,6 +473,96 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(newSettings: VpnSettings) {
         _settings.value = newSettings
         storage.saveSettings(newSettings)
+    }
+
+    fun checkForUpdate() {
+        if (_updateState.value is AppUpdateState.Checking ||
+            _updateState.value is AppUpdateState.Downloading
+        ) return
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            _updateState.value = AppUpdateState.Checking
+            val result = AppUpdateManager.checkLatestRelease()
+            result.onSuccess { checkResult ->
+                _updateState.value = when (checkResult) {
+                    is UpdateCheckResult.UpdateAvailable -> AppUpdateState.Available(checkResult.info)
+                    is UpdateCheckResult.UpToDate -> AppUpdateState.UpToDate(checkResult.currentVersion)
+                }
+            }.onFailure { err ->
+                _updateState.value = AppUpdateState.Error(
+                    message = err.message ?: "Unable to check for updates."
+                )
+            }
+        }
+    }
+
+    fun startUpdateDownload(info: AppUpdateInfo) {
+        if (_updateState.value is AppUpdateState.Downloading) return
+        updateJob?.cancel()
+        updateJob = viewModelScope.launch {
+            _updateState.value = AppUpdateState.Downloading(
+                info = info,
+                bytesDownloaded = 0L,
+                totalBytes = info.apkSizeBytes.takeIf { it > 0L } ?: -1L,
+                progress = if (info.apkSizeBytes > 0L) 0f else null
+            )
+            try {
+                val result = AppUpdateManager.downloadApk(
+                    context = getApplication(),
+                    info = info,
+                    onProgress = { downloaded, total ->
+                        val frac = if (total > 0L) {
+                            (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            null
+                        }
+                        _updateState.value = AppUpdateState.Downloading(
+                            info = info,
+                            bytesDownloaded = downloaded,
+                            totalBytes = total,
+                            progress = frac
+                        )
+                    }
+                )
+                result.onSuccess { apkFile ->
+                    val needsPerm = !AppUpdateManager.canRequestPackageInstalls(getApplication())
+                    _updateState.value = AppUpdateState.ReadyToInstall(
+                        info = info,
+                        apkFile = apkFile,
+                        needsPermission = needsPerm
+                    )
+                }.onFailure { err ->
+                    _updateState.value = AppUpdateState.Error(
+                        message = err.message ?: "Failed to download update.",
+                        retryInfo = info
+                    )
+                }
+            } catch (ce: CancellationException) {
+                if (_updateState.value is AppUpdateState.Downloading) {
+                    _updateState.value = AppUpdateState.Idle
+                }
+                throw ce
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateJob?.cancel()
+        updateJob = null
+        _updateState.value = AppUpdateState.Idle
+    }
+
+    fun dismissUpdateDialog() {
+        if (_updateState.value is AppUpdateState.Downloading) return
+        _updateState.value = AppUpdateState.Idle
+    }
+
+    fun refreshInstallPermissionState() {
+        val current = _updateState.value
+        if (current is AppUpdateState.ReadyToInstall) {
+            val needsPerm = !AppUpdateManager.canRequestPackageInstalls(getApplication())
+            _updateState.value = current.copy(needsPermission = needsPerm)
+        }
     }
 
     private fun sortEndpoints(list: List<ScannedEndpoint>): List<ScannedEndpoint> {

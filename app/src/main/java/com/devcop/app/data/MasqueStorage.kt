@@ -58,7 +58,9 @@ class MasqueStorage(private val context: Context) {
                 } else {
                     loaded.protocolVersion
                 },
-                masqueSni = loaded.masqueSni.ifBlank { com.devcop.app.masque.MasqueTlsConfig.DEFAULT_MASQUE_SNI }
+                masqueSni = loaded.masqueSni.ifBlank { com.devcop.app.masque.MasqueTlsConfig.DEFAULT_MASQUE_SNI },
+                nat64Prefix = com.devcop.app.masque.Nat64Config.normalizePrefix(loaded.nat64Prefix)
+                    ?: com.devcop.app.masque.Nat64Config.WELL_KNOWN_PREFIX
             )
         }.getOrElse { VpnSettings() }
     }
